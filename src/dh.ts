@@ -8,8 +8,6 @@ import {
   mapHashToField,
   numberToBytesBE,
   pow,
-  type TArg,
-  type TRet,
 } from './utils.ts';
 
 const _0n = /* @__PURE__ */ BigInt(0);
@@ -65,9 +63,9 @@ export type UnsafeCustomDHOptions = {
   allowUnsafeLegacy?: boolean;
 };
 type DHApi = {
-  randomPrivateKey(): Uint8Array;
-  getPublicKey(privateKey: Uint8Array): Uint8Array;
-  getSharedSecret(privateA: Uint8Array, publicB: Uint8Array): Uint8Array;
+  randomPrivateKey(): Uint8Array<ArrayBuffer>;
+  getPublicKey(privateKey: Uint8Array): Uint8Array<ArrayBuffer>;
+  getSharedSecret(privateA: Uint8Array, publicB: Uint8Array): Uint8Array<ArrayBuffer>;
 };
 
 type ValidatedDHGroup = { p: bigint; q: bigint; g: bigint };
@@ -349,13 +347,13 @@ export const DHGroups: Readonly<Record<DHGroupName, Readonly<DHGroup>>> = /* @__
  * deepStrictEqual(dh.getSharedSecret(alice, bobPub), dh.getSharedSecret(bob, alicePub));
  * ```
  */
-export function DH(group: DHGroupName | DHGroup, options?: DHOptions): TRet<DHApi>;
-export function DH(group: LegacyDHGroupName, options: UnsafeLegacyDHOptions): TRet<DHApi>;
-export function DH(group: UnsafeDHGroup, options: UnsafeCustomDHOptions): TRet<DHApi>;
+export function DH(group: DHGroupName | DHGroup, options?: DHOptions): DHApi;
+export function DH(group: LegacyDHGroupName, options: UnsafeLegacyDHOptions): DHApi;
+export function DH(group: UnsafeDHGroup, options: UnsafeCustomDHOptions): DHApi;
 export function DH(
   group: DHGroupName | LegacyDHGroupName | DHGroup | UnsafeDHGroup,
   options: DHOptions = {}
-): TRet<DHApi> {
+): DHApi {
   if (options === null || typeof options !== 'object' || Array.isArray(options))
     throw new TypeError('DH: options should be object');
   const { allowUnsafeLegacy, unsafeAllowUnvalidatedGroup } = options;
@@ -410,14 +408,14 @@ export function DH(
     validatedPublicKeys.push(publicKey);
     if (validatedPublicKeys.length > 16) validatedPublicKeys.shift();
   };
-  const privateKeyNum = (key: TArg<Uint8Array>) => {
+  const privateKeyNum = (key: Uint8Array) => {
     const priv = bytesToNumber(ensureBytes('private key', key, bytesLen));
     // Validated groups use the subgroup interval [2, q-2]. Explicit unsafe
     // compatibility retains the historical [2, p-2] interval.
     if (priv < _2n || priv > privateMax) throw new Error('DH: invalid private key');
     return priv;
   };
-  const publicKeyNum = (key: TArg<Uint8Array>) => {
+  const publicKeyNum = (key: Uint8Array) => {
     const pub = bytesToNumber(ensureBytes('public key', key, bytesLen));
     // RFC 7919 §5.1: FFDHE peers MUST validate public keys with "1 < Y < p-1".
     // RFC 2631 §2.1.5 and RFC 2785 §3.1 also reject received public keys outside [2, p-1];
@@ -430,13 +428,13 @@ export function DH(
     return pub;
   };
   return {
-    randomPrivateKey(): TRet<Uint8Array> {
+    randomPrivateKey(): Uint8Array<ArrayBuffer> {
       const order = q ?? p;
       const scalar = mapHashToField(randomBytes(getMinHashLength(order)), order, _2n);
       // Preserve the historical fixed-p-width private-key encoding even when q is much smaller.
       return numberToBytesBE(bytesToNumber(scalar), bytesLen);
     },
-    getPublicKey(privateKey: TArg<Uint8Array>): TRet<Uint8Array> {
+    getPublicKey(privateKey: Uint8Array): Uint8Array<ArrayBuffer> {
       const privNum = privateKeyNum(privateKey);
       const n = pow(g, privNum, p); // g^privateKey mod p
       cachePublicKey(n); // Locally generated public keys are in the validated g subgroup.
@@ -444,7 +442,7 @@ export function DH(
       // even when the modular exponentiation result has leading zero bytes.
       return numberToBytesBE(n, bytesLen);
     },
-    getSharedSecret(privateA: TArg<Uint8Array>, publicB: TArg<Uint8Array>): TRet<Uint8Array> {
+    getSharedSecret(privateA: Uint8Array, publicB: Uint8Array): Uint8Array<ArrayBuffer> {
       const privNum = privateKeyNum(privateA);
       const pubNum = publicKeyNum(publicB);
       const n = pow(pubNum, privNum, p); // publicB^privateA mod p

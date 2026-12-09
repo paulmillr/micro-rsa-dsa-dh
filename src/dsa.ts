@@ -21,8 +21,6 @@ import {
   OS2IP,
   pow,
   type RandFn,
-  type TArg,
-  type TRet,
 } from './utils.ts';
 
 const _0n = /* @__PURE__ */ BigInt(0);
@@ -64,10 +62,10 @@ export class DERErr extends Error {
  * DER.hexFromSig({ r: 1n, s: 2n });
  * ```
  */
-export const DER: TRet<DERApi> = /* @__PURE__ */ Object.freeze({
+export const DER: DERApi = /* @__PURE__ */ Object.freeze({
   // asn.1 DER encoding utils
   Err: DERErr satisfies typeof DERErr as typeof DERErr,
-  _parseInt(data: TArg<Uint8Array>): TRet<{ d: bigint; l: Uint8Array }> {
+  _parseInt(data: Uint8Array): { d: bigint; l: Uint8Array } {
     const { Err: E } = DER;
     if (data.length < 2 || data[0] !== 0x02) throw new E('Invalid signature integer tag');
     const len = data[1];
@@ -80,12 +78,9 @@ export const DER: TRet<DERApi> = /* @__PURE__ */ Object.freeze({
     if (res[0] & 0b10000000) throw new E('Invalid signature integer: negative');
     if (res[0] === 0x00 && !(res[1] & 0b10000000))
       throw new E('Invalid signature integer: unnecessary leading zero');
-    return { d: bytesToNumber(res), l: data.subarray(len + 2) } as TRet<{
-      d: bigint;
-      l: Uint8Array;
-    }>; // d is data, l is left
+    return { d: bytesToNumber(res), l: data.subarray(len + 2) }; // d is data, l is left
   },
-  toSig(hex: TArg<string | Uint8Array>): DERSig {
+  toSig(hex: string | Uint8Array): DERSig {
     // parse DER signature
     const { Err: E } = DER;
     const data = typeof hex === 'string' ? hexToBytes(hex) : hex;
@@ -121,9 +116,9 @@ export const DER: TRet<DERApi> = /* @__PURE__ */ Object.freeze({
 // Table C.1. Minimum number of Miller-Rabin iterations for DSA
 // FIPS 186-5 no longer includes DSA prime-generation algorithms, so the legacy DSA
 // helpers keep their supported Miller-Rabin round counts inline.
-const isProbablePrimeDSA_P = (L: number, n: bigint, randFn: TArg<RandFn> = randomBytes) =>
+const isProbablePrimeDSA_P = (L: number, n: bigint, randFn: RandFn = randomBytes) =>
   isProbablePrime(n, L === 3072 ? 2 : 3, randFn);
-const isProbablePrimeDSA_Q = (N: number, n: bigint, randFn: TArg<RandFn> = randomBytes) =>
+const isProbablePrimeDSA_Q = (N: number, n: bigint, randFn: RandFn = randomBytes) =>
   isProbablePrime(n, N === 160 ? 19 : N === 224 ? 24 : 27, randFn);
 
 const DSA_SIZE_PAIRS: Readonly<Record<number, readonly number[]>> = /* @__PURE__ */ Object.freeze({
@@ -200,9 +195,9 @@ export type DSAProvableParams = DSAParams & {
 function genDSAPrimes(
   L: number,
   N: number,
-  hash: TArg<CHash>,
-  seed?: TArg<Uint8Array | number>,
-  randFn: TArg<RandFn> = randomBytes
+  hash: CHash,
+  seed?: Uint8Array | number,
+  randFn: RandFn = randomBytes
 ) {
   if (!Number.isSafeInteger(L) || !Number.isSafeInteger(N)) throw new Error('wrong L/N params');
   ahash(hash);
@@ -229,7 +224,7 @@ function genDSAPrimes(
   while (true) {
     const domainParameterSeed = isBytes(seedOrLen)
       ? ensureBytes('seed', seedOrLen)
-      : (randFn(seedBytesLen) as TRet<Uint8Array>);
+      : randFn(seedBytesLen);
     const seedNum = bytesToNumber(domainParameterSeed);
     const U = bytesToNumber(hash(domainParameterSeed)) % mask; // 6
     let q = mask + U + _1n - (U % _2n); // 7
@@ -327,24 +322,24 @@ function genDSAGenerator(res: ReturnType<typeof genDSAPrimes>, index: number): b
 export function genDSAParams(
   L: number,
   N: number,
-  hash: TArg<CHash>,
+  hash: CHash,
   index: number,
-  seed?: TArg<Uint8Array | number>,
-  randFn: TArg<RandFn> = randomBytes
-): TRet<DSAProvableParams> {
+  seed?: Uint8Array | number,
+  randFn: RandFn = randomBytes
+): DSAProvableParams {
   ahash(hash);
   const res = genDSAPrimes(L, N, hash, seed, randFn);
   const g = genDSAGenerator(res, index);
-  return { ...res, index, g } as TRet<DSAProvableParams>;
+  return { ...res, index, g };
 }
 
-type Pred<T> = (v: Uint8Array) => T | undefined;
-type HmacFn = (key: Uint8Array, ...messages: Uint8Array[]) => Uint8Array;
+type Pred<T> = (v: Uint8Array<ArrayBuffer>) => T | undefined;
+type HmacFn = (key: Uint8Array, ...messages: Uint8Array[]) => Uint8Array<ArrayBuffer>;
 type Drbg<T> = (seed: Uint8Array, predicate: Pred<T>) => T;
 type DSAApi = {
   randomPrivateKey(): bigint;
   getPublicKey(privateKey: bigint): bigint;
-  sign(privateKey: bigint, message: Uint8Array): Uint8Array;
+  sign(privateKey: bigint, message: Uint8Array): Uint8Array<ArrayBuffer>;
   verify(publicKey: bigint, msg: Uint8Array, sig: Uint8Array): boolean;
 };
 /**
@@ -366,30 +361,25 @@ type DSAApi = {
  * out;
  * ```
  */
-export function createHmacDrbg<T>(
-  hashLen: number,
-  qByteLen: number,
-  hmacFn: TArg<HmacFn>
-): TRet<Drbg<T>> {
+export function createHmacDrbg<T>(hashLen: number, qByteLen: number, hmacFn: HmacFn): Drbg<T> {
   if (typeof hashLen !== 'number' || hashLen < 2) throw new Error('hashLen must be a number');
   if (typeof qByteLen !== 'number' || qByteLen < 2) throw new Error('qByteLen must be a number');
   if (typeof hmacFn !== 'function') throw new Error('hmacFn must be a function');
-  const NULL = Uint8Array.of() as TRet<Uint8Array>;
-  const byte0 = Uint8Array.of(0) as TRet<Uint8Array>;
-  const byte1 = Uint8Array.of(1) as TRet<Uint8Array>;
+  const NULL = Uint8Array.of();
+  const byte0 = Uint8Array.of(0);
+  const byte1 = Uint8Array.of(1);
   const maxDrbgIters = 1000;
   // Step B, Step C: set hashLen to 8*ceil(hlen/8)
-  let v: TRet<Uint8Array> = new Uint8Array(hashLen) as TRet<Uint8Array>; // Minimal non-full-spec HMAC-DRBG from NIST 800-90 for RFC6979 sigs.
-  let k: TRet<Uint8Array> = new Uint8Array(hashLen) as TRet<Uint8Array>; // Steps B and C of RFC6979 3.2: set hashLen, in our case always same
+  let v: Uint8Array<ArrayBuffer> = new Uint8Array(hashLen); // Minimal non-full-spec HMAC-DRBG from NIST 800-90 for RFC6979 sigs.
+  let k: Uint8Array<ArrayBuffer> = new Uint8Array(hashLen); // Steps B and C of RFC6979 3.2: set hashLen, in our case always same
   let i = 0; // Iterations counter, will throw when over 1000
   const reset = () => {
     v.fill(1);
     k.fill(0);
     i = 0;
   };
-  const h = (...b: TArg<Uint8Array[]>): TRet<Uint8Array> =>
-    hmacFn(k, v, ...(b as TRet<Uint8Array>[])) as TRet<Uint8Array>; // hmac(k)(v, ...values)
-  const reseed = (seed: TArg<Uint8Array> = NULL) => {
+  const h = (...b: Uint8Array[]): Uint8Array<ArrayBuffer> => hmacFn(k, v, ...b); // hmac(k)(v, ...values)
+  const reseed = (seed: Uint8Array = NULL) => {
     const seedBytes = ensureBytes('seed', seed);
     // HMAC-DRBG reseed() function. Steps D-G
     k = h(byte0, seedBytes); // k = hmac(k || v || 0x00 || seed)
@@ -398,7 +388,7 @@ export function createHmacDrbg<T>(
     k = h(byte1, seedBytes); // k = hmac(k || v || 0x01 || seed)
     v = h(); // v = hmac(k || v)
   };
-  const gen = (): TRet<Uint8Array> => {
+  const gen = (): Uint8Array<ArrayBuffer> => {
     // HMAC-DRBG generate() function
     if (i++ >= maxDrbgIters) throw new Error('drbg: tried max iterations');
     let len = 0;
@@ -411,7 +401,7 @@ export function createHmacDrbg<T>(
     }
     return concatBytes(...out);
   };
-  const genUntil = (seed: TArg<Uint8Array>, pred: TArg<Pred<T>>): T => {
+  const genUntil = (seed: Uint8Array, pred: Pred<T>): T => {
     reset();
     reseed(seed); // Steps D-G
     let res: T | undefined = undefined; // RFC6979 3.2 step H: grind until the predicate accepts a candidate.
@@ -420,7 +410,7 @@ export function createHmacDrbg<T>(
     reset();
     return res;
   };
-  return genUntil as TRet<Drbg<T>>;
+  return genUntil;
 }
 
 /**
@@ -446,7 +436,7 @@ export function createHmacDrbg<T>(
  * deepStrictEqual(dsa.verify(publicKey, msg, sig), true);
  * ```
  */
-export const DSA = (params: TArg<DSAParams>): TRet<DSAApi> => {
+export const DSA = (params: DSAParams): DSAApi => {
   const { p, q, g, hash } = params;
   if (typeof p !== 'bigint' || typeof q !== 'bigint' || typeof g !== 'bigint')
     throw new Error('wrong DSAParams');
@@ -458,7 +448,7 @@ export const DSA = (params: TArg<DSAParams>): TRet<DSAApi> => {
   // FIPS 186-4 4.6 suggests the leftmost min(nBitLen, outLen) bits, which matches bits2int.
   // bits2int can produce res>N, we can do mod(res, N) since the bitLen is the same.
   // int2octets can't be used; pads small msgs with 0: unacceptatble for trunc as per RFC vectors
-  const bits2int = function (bytes: TArg<Uint8Array>): bigint {
+  const bits2int = function (bytes: Uint8Array): bigint {
     // For curves with nBitLength % 8 !== 0: bits2octets(bits2octets(m)) !== bits2octets(m)
     // for some cases, since bytes.length * 8 is not actual bitLength.
     const num = bytesToNumber(bytes); // check for == u8 done here
@@ -493,11 +483,11 @@ export const DSA = (params: TArg<DSAParams>): TRet<DSAApi> => {
       validatePrivateKey(privateKey);
       return pow(g, privateKey, p);
     },
-    sign: (privateKey: bigint, message: TArg<Uint8Array>): TRet<Uint8Array> => {
+    sign: (privateKey: bigint, message: Uint8Array): Uint8Array<ArrayBuffer> => {
       validatePrivateKey(privateKey);
       const msg = ensureBytes('message', message);
       const mHash = hash(msg);
-      const hmacFn = (key: TArg<Uint8Array>, ...msgs: TArg<Uint8Array[]>): TRet<Uint8Array> =>
+      const hmacFn = (key: Uint8Array, ...msgs: Uint8Array[]): Uint8Array<ArrayBuffer> =>
         hmac(hash, key, concatBytes(...msgs));
       const drbg = createHmacDrbg(hash.outputLen, fieldBytes, hmacFn);
       const h = mod(bits2int(mHash), q);
@@ -520,7 +510,7 @@ export const DSA = (params: TArg<DSAParams>): TRet<DSAApi> => {
       const res = concatBytes(numberToBytesBE(r, fieldBytes), numberToBytesBE(s, fieldBytes));
       return res;
     },
-    verify: (publicKey: bigint, msg: TArg<Uint8Array>, sig: TArg<Uint8Array>): boolean => {
+    verify: (publicKey: bigint, msg: Uint8Array, sig: Uint8Array): boolean => {
       const message = ensureBytes('message', msg);
       const signature = ensureBytes('signature', sig);
       let r, s;

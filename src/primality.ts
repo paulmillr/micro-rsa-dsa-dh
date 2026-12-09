@@ -1,5 +1,5 @@
 import { randomBytes } from '@noble/hashes/utils.js';
-import { gcd, mod, numberToBytesBE, pow, type RandFn, randomBits, type TArg } from './utils.ts';
+import { gcd, mod, numberToBytesBE, pow, type RandFn, randomBits } from './utils.ts';
 
 const _0n = /* @__PURE__ */ BigInt(0);
 const _1n = /* @__PURE__ */ BigInt(1);
@@ -60,11 +60,7 @@ function validateMillerRabinIterations(iterations: number) {
  * millerRabin(23n, 3);
  * ```
  */
-export function millerRabin(
-  w: bigint,
-  iterations: number,
-  randFn: TArg<RandFn> = randomBytes
-): boolean {
+export function millerRabin(w: bigint, iterations: number, randFn: RandFn = randomBytes): boolean {
   if (typeof w !== 'bigint') throw new Error('number expected to be bigint');
   validateMillerRabinIterations(iterations);
   if (typeof randFn !== 'function') throw new Error('randFn should be function');
@@ -311,11 +307,7 @@ export function bailliePSW(n: bigint): boolean {
  * isProbablePrime(29n, 3);
  * ```
  */
-export function isProbablePrime(
-  n: bigint,
-  iters: number,
-  randFn: TArg<RandFn> = randomBytes
-): boolean {
+export function isProbablePrime(n: bigint, iters: number, randFn: RandFn = randomBytes): boolean {
   validateMillerRabinIterations(iters);
   const sieveRes = checkSieve(n);
   if (sieveRes !== undefined) return sieveRes;
@@ -336,7 +328,7 @@ export function isProbablePrime(
  * isProbablePrimeRSA(65537n);
  * ```
  */
-export function isProbablePrimeRSA(n: bigint, randFn: TArg<RandFn> = randomBytes): boolean {
+export function isProbablePrimeRSA(n: bigint, randFn: RandFn = randomBytes): boolean {
   // - https://crypto.stackexchange.com/questions/104265/iteration-count-for-enhanced-miller-rabin
   // - https://github.com/openssl/openssl/blob/master/crypto/bn/bn_rsa_fips186_4.c
   const nLen = n.toString(2).length;
@@ -368,7 +360,7 @@ export function isProbablePrimeRSA(n: bigint, randFn: TArg<RandFn> = randomBytes
 export function isProbablySafePrime(
   p: bigint,
   iters: number,
-  randFn: TArg<RandFn> = randomBytes
+  randFn: RandFn = randomBytes
 ): boolean {
   if (!isProbablePrime(p, iters, randFn)) return false;
   const q = (p - _1n) / _2n;

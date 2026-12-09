@@ -14,8 +14,6 @@ import {
   OS2IP,
   pow,
   type RandFn,
-  type TArg,
-  type TRet,
 } from './utils.ts';
 
 const _0n = /* @__PURE__ */ BigInt(0);
@@ -31,7 +29,7 @@ const MAX_GENERATOR_ATTEMPTS = 256;
 const KEM_LABEL = /* @__PURE__ */ utf8ToBytes('micro-rsa-dsa-dh/elgamal-kem-xchacha20poly1305-v1');
 
 /** Returns random number in range [min, max) */
-function randomBigInt(bytes: number, min: bigint, max: bigint, randFn: TArg<RandFn> = randomBytes) {
+function randomBigInt(bytes: number, min: bigint, max: bigint, randFn: RandFn = randomBytes) {
   let res;
   do res = bytesToNumber(randFn(bytes));
   while (res < min || res >= max); // Key [2, p-1)
@@ -46,15 +44,15 @@ export type ElGamalParams = {
   g: bigint;
 };
 /** Authenticated, versioned ElGamal KEM ciphertext. */
-export type ElGamalCiphertext = {
+export type ElGamalCiphertext<B extends Uint8Array = Uint8Array<ArrayBuffer>> = {
   /** Ciphertext format version. */
   version: 1;
   /** Fixed-width order-q ephemeral group element. */
-  ephemeral: TRet<Uint8Array>;
+  ephemeral: B;
   /** XChaCha20-Poly1305 nonce. */
-  nonce: TRet<Uint8Array>;
+  nonce: B;
   /** Encrypted message followed by its Poly1305 tag. */
-  ciphertext: TRet<Uint8Array>;
+  ciphertext: B;
 };
 
 /** Insecure legacy textbook-ElGamal ciphertext. */
@@ -68,21 +66,21 @@ type ElGamalSignature = { r: bigint; s: bigint };
 type ElGamalSigningApi<Message> = {
   randomPrivateKey(): bigint;
   getPublicKey(privateKey: bigint): bigint;
-  sign(privateKey: bigint, message: TArg<Message>, nonce?: bigint): ElGamalSignature;
-  verify(publicKey: bigint, message: TArg<Message>, sig: ElGamalSignature): boolean;
+  sign(privateKey: bigint, message: Message, nonce?: bigint): ElGamalSignature;
+  verify(publicKey: bigint, message: Message, sig: ElGamalSignature): boolean;
 };
 type SafeElGamalApi<Message> = ElGamalSigningApi<Message> & {
-  encrypt(publicKey: bigint, message: TArg<Uint8Array>): ElGamalCiphertext;
-  decrypt(privateKey: bigint, ciphertext: TArg<ElGamalCiphertext>): TRet<Uint8Array>;
+  encrypt(publicKey: bigint, message: Uint8Array): ElGamalCiphertext;
+  decrypt(privateKey: bigint, ciphertext: ElGamalCiphertext<Uint8Array>): Uint8Array<ArrayBuffer>;
 };
 type UnsafeElGamalApi<Message> = ElGamalSigningApi<Message> & {
   encrypt(publicKey: bigint, message: bigint, nonce?: bigint): UnsafeElGamalCiphertext;
-  decrypt(privateKey: bigint, ciphertext: TArg<UnsafeElGamalCiphertext>): bigint;
+  decrypt(privateKey: bigint, ciphertext: UnsafeElGamalCiphertext): bigint;
 };
 /** Options for hashed ElGamal signatures. */
 export type ElGamalPrehashOptions = {
   /** Hash applied to byte messages before signing or verification. Defaults to SHA-256. */
-  prehash?: TArg<CHash>;
+  prehash?: CHash;
   /** Keep prehashing enabled. Use the unsafe options type to restore raw bigint signatures. */
   unsafeDisablePrehash?: false;
 };
@@ -131,7 +129,7 @@ export type ElGamalOptions = (ElGamalPrehashOptions | ElGamalUnsafeOptions) &
  * privateKey;
  * ```
  */
-export function genElGamalParams(bits: number, randFn: TArg<RandFn> = randomBytes): ElGamalParams {
+export function genElGamalParams(bits: number, randFn: RandFn = randomBytes): ElGamalParams {
   if (!Number.isSafeInteger(bits) || bits <= 0 || bits % 8 !== 0)
     throw new Error('number of bits should be positive integer aligned to byte boundary');
   if (typeof randFn !== 'function') throw new Error('randFn should be function');
@@ -191,24 +189,24 @@ export function genElGamalParams(bits: number, randFn: TArg<RandFn> = randomByte
 export function ElGamal(
   params: ElGamalParams,
   options: ElGamalUnsafeOptions & ElGamalRawEncryptionOptions
-): TRet<UnsafeElGamalApi<bigint>>;
+): UnsafeElGamalApi<bigint>;
 export function ElGamal(
   params: ElGamalParams,
   options: ElGamalUnsafeOptions & ElGamalSafeEncryptionOptions
-): TRet<SafeElGamalApi<bigint>>;
+): SafeElGamalApi<bigint>;
 export function ElGamal(
   params: ElGamalParams,
   options: ElGamalPrehashOptions & ElGamalRawEncryptionOptions
-): TRet<UnsafeElGamalApi<Uint8Array>>;
+): UnsafeElGamalApi<Uint8Array>;
 export function ElGamal(
   params: ElGamalParams,
   options?: ElGamalPrehashOptions & ElGamalSafeEncryptionOptions
-): TRet<SafeElGamalApi<Uint8Array>>;
+): SafeElGamalApi<Uint8Array>;
 export function ElGamal(
   params: ElGamalParams,
   options: ElGamalOptions
-): TRet<SafeElGamalApi<bigint | Uint8Array> | UnsafeElGamalApi<bigint | Uint8Array>>;
-export function ElGamal(params: ElGamalParams, options: ElGamalOptions = {}): TRet<unknown> {
+): SafeElGamalApi<bigint | Uint8Array> | UnsafeElGamalApi<bigint | Uint8Array>;
+export function ElGamal(params: ElGamalParams, options: ElGamalOptions = {}): unknown {
   const { p, g } = params;
   if (typeof p !== 'bigint' || typeof g !== 'bigint') throw new Error('wrong params');
   if (g <= _1n || g >= p) throw new Error('g should be in the range 1 < g < p');
@@ -266,7 +264,7 @@ export function ElGamal(params: ElGamalParams, options: ElGamalOptions = {}): TR
     if (cleared === _1n) throw new Error('invalid public key');
     return cleared;
   };
-  const kemContext = (publicKey: bigint, ephemeral: TArg<Uint8Array>): TRet<Uint8Array> =>
+  const kemContext = (publicKey: bigint, ephemeral: Uint8Array): Uint8Array<ArrayBuffer> =>
     concatBytes(
       KEM_LABEL,
       Uint8Array.of(KEM_VERSION),
@@ -275,14 +273,14 @@ export function ElGamal(params: ElGamalParams, options: ElGamalOptions = {}): TR
       I2OSP(publicKey, pBytes),
       ephemeral
     );
-  const kemKey = (shared: bigint, context: TArg<Uint8Array>): TRet<Uint8Array> =>
+  const kemKey = (shared: bigint, context: Uint8Array): Uint8Array<ArrayBuffer> =>
     hkdf(sha256, I2OSP(shared, pBytes), KEM_LABEL, context, KEM_KEY_LENGTH);
-  const messageRepresentative = (message: TArg<bigint | Uint8Array>): bigint => {
+  const messageRepresentative = (message: bigint | Uint8Array): bigint => {
     if (unsafeDisablePrehash) {
       if (typeof message !== 'bigint') throw new Error('wrong message');
       return message;
     }
-    return OS2IP(prehash!(ensureBytes('message', message as TArg<Uint8Array>)));
+    return OS2IP(prehash!(ensureBytes('message', message as Uint8Array)));
   };
   return {
     randomPrivateKey(): bigint {
@@ -298,9 +296,9 @@ export function ElGamal(params: ElGamalParams, options: ElGamalOptions = {}): TR
     },
     encrypt(
       publicKey: bigint,
-      message: TArg<bigint | Uint8Array>,
+      message: bigint | Uint8Array,
       nonce?: bigint
-    ): TRet<ElGamalCiphertext | UnsafeElGamalCiphertext> {
+    ): ElGamalCiphertext | UnsafeElGamalCiphertext {
       if (unsafeAllowRawEncryption) {
         if (typeof publicKey !== 'bigint') throw new Error('publicKey should be bigint');
         if (typeof message !== 'bigint') throw new Error('wrong message');
@@ -315,7 +313,7 @@ export function ElGamal(params: ElGamalParams, options: ElGamalOptions = {}): TR
         return { ct1, ct2 };
       }
       if (nonce !== undefined) throw new Error('custom nonces require unsafe raw encryption');
-      const plaintext = ensureBytes('message', message as TArg<Uint8Array>);
+      const plaintext = ensureBytes('message', message as Uint8Array);
       const clearedPublicKey = safePublicKey(publicKey);
       const ephemeralSecret = randomBigInt(pBytes, _1n, q);
       const ephemeral = I2OSP(pow(subgroupGenerator!, ephemeralSecret, p), pBytes);
@@ -329,8 +327,8 @@ export function ElGamal(params: ElGamalParams, options: ElGamalOptions = {}): TR
     },
     decrypt(
       privateKey: bigint,
-      ciphertext: TArg<ElGamalCiphertext | UnsafeElGamalCiphertext>
-    ): TRet<bigint | TRet<Uint8Array>> {
+      ciphertext: ElGamalCiphertext<Uint8Array> | UnsafeElGamalCiphertext
+    ): bigint | Uint8Array<ArrayBuffer> {
       if (unsafeAllowRawEncryption) {
         validatePrivateKey(privateKey);
         const { ct1, ct2 } = ciphertext as UnsafeElGamalCiphertext;
@@ -343,7 +341,7 @@ export function ElGamal(params: ElGamalParams, options: ElGamalOptions = {}): TR
       // Structural, subgroup, wrong-key, and authentication failures are deliberately
       // collapsed to one error. Safe mode never auto-detects or falls back to raw ciphertexts.
       try {
-        const safeCiphertext = ciphertext as ElGamalCiphertext;
+        const safeCiphertext = ciphertext as ElGamalCiphertext<Uint8Array>;
         if (safeCiphertext === null || typeof safeCiphertext !== 'object')
           throw new Error('invalid');
         if (safeCiphertext.version !== KEM_VERSION) throw new Error('invalid');
@@ -366,7 +364,7 @@ export function ElGamal(params: ElGamalParams, options: ElGamalOptions = {}): TR
     },
     sign(
       privateKey: bigint,
-      message: TArg<bigint | Uint8Array>,
+      message: bigint | Uint8Array,
       nonce?: bigint
     ): { r: bigint; s: bigint } {
       validatePrivateKey(privateKey);
@@ -392,7 +390,7 @@ export function ElGamal(params: ElGamalParams, options: ElGamalOptions = {}): TR
     },
     verify(
       publicKey: bigint,
-      message: TArg<bigint | Uint8Array>,
+      message: bigint | Uint8Array,
       sig: { r: bigint; s: bigint }
     ): boolean {
       validatePublicKey(publicKey);

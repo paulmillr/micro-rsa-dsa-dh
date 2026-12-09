@@ -8,8 +8,6 @@ import {
   I2OSP,
   OS2IP,
   type RandFn,
-  type TArg,
-  type TRet,
   ensureBytes,
   gcd,
   invert,
@@ -39,7 +37,7 @@ const MAX_RSA_PUBLIC_EXPONENT = /* @__PURE__ */ _1n << _256n;
 
 /** Variable-output hash or XOF helper. */
 // Can be mgf(sha256).
-export type VarLenHash = (msg: TArg<Uint8Array>, opts: { dkLen: number }) => TRet<Uint8Array>;
+export type VarLenHash = (msg: Uint8Array, opts: { dkLen: number }) => Uint8Array<ArrayBuffer>;
 
 /** XOF helper with noble-style metadata. */
 export type HashXOF = VarLenHash & {
@@ -61,14 +59,14 @@ export type KEM = {
    * @param plaintext - Message bytes to encrypt.
    * @returns Ciphertext bytes ready for transport.
    */
-  encrypt(publicKey: PublicKey, plaintext: TArg<Uint8Array>): TRet<Uint8Array>;
+  encrypt(publicKey: PublicKey, plaintext: Uint8Array): Uint8Array<ArrayBuffer>;
   /**
    * Decrypts one ciphertext with the RSA private key.
    * @param privateKey - RSA private key used for decryption.
    * @param ciphertext - Ciphertext bytes to decrypt.
    * @returns Decrypted plaintext bytes.
    */
-  decrypt(privateKey: PrivateKey, ciphertext: TArg<Uint8Array>): TRet<Uint8Array>;
+  decrypt(privateKey: PrivateKey, ciphertext: Uint8Array): Uint8Array<ArrayBuffer>;
 };
 
 /** RSA signature scheme interface. */
@@ -80,24 +78,24 @@ export type Signer = {
    * @param signature - Signature bytes to verify.
    * @returns `true` when the signature is valid.
    */
-  verify(publicKey: PublicKey, message: TArg<Uint8Array>, signature: TArg<Uint8Array>): boolean;
+  verify(publicKey: PublicKey, message: Uint8Array, signature: Uint8Array): boolean;
   /**
    * Signs one message with the RSA private key.
    * @param privateKey - RSA private key used for signing.
    * @param message - Message bytes to sign.
    * @returns Signature bytes.
    */
-  sign(privateKey: PrivateKey, message: TArg<Uint8Array>): TRet<Uint8Array>;
+  sign(privateKey: PrivateKey, message: Uint8Array): Uint8Array<ArrayBuffer>;
 };
 
-const hashOutputLen = (hash: TArg<HashXOF>, dkLen: number): TRet<Hash> => {
+const hashOutputLen = (hash: HashXOF, dkLen: number): Hash => {
   // RFC 8017 OAEP/PSS define hLen as a fixed octet length, so XOF helpers
   // are wrapped with a fixed dkLen before those schemes read hash.outputLen.
-  const res = (msg: TArg<Uint8Array>) => hash(ensureBytes('message', msg), { dkLen });
+  const res = (msg: Uint8Array) => hash(ensureBytes('message', msg), { dkLen });
   res.outputLen = dkLen;
   res.blockLen = hash.blockLen;
   res.create = () => hash.create({ dkLen });
-  return res as TRet<Hash>;
+  return res;
 };
 
 /**
@@ -124,7 +122,7 @@ export function IFCPrimes(
   e: bigint = _65537n,
   a?: number,
   b?: number,
-  randFn: TArg<RandFn> = randomBytes
+  randFn: RandFn = randomBytes
 ): { p: bigint; q: bigint } {
   if (!Number.isSafeInteger(nlen)) throw new Error(`wrong nlen=${nlen}`);
   if (nlen % 8 !== 0) throw new Error(`expected bit length aligned to byte boundary, got ${nlen}`);
@@ -171,7 +169,7 @@ export function IFCPrimes(
 
 // Compares 2 u8a-s in kinda constant time
 // The loop is constant-shape only when lengths already match; RSA callers use it on fixed-length hashes or encoded messages.
-function equalBytes(a: TArg<Uint8Array>, b: TArg<Uint8Array>) {
+function equalBytes(a: Uint8Array, b: Uint8Array) {
   if (a.length !== b.length) return false;
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
@@ -190,11 +188,11 @@ function equalBytes(a: TArg<Uint8Array>, b: TArg<Uint8Array>) {
  * mgf1(sha256)(new Uint8Array([1, 2, 3]), { dkLen: 4 });
  * ```
  */
-export function mgf1(hash: TArg<Hash>): TRet<VarLenHash> {
+export function mgf1(hash: Hash): VarLenHash {
   // From noble-post-quantum
   const counterB = new Uint8Array(4);
   const counterV = createView(counterB);
-  return (msg: TArg<Uint8Array>, opts: { dkLen: number }) => {
+  return (msg: Uint8Array, opts: { dkLen: number }) => {
     const { dkLen } = opts;
     // RFC 8017 Appendix B.2.1: maskLen is an octet length and the output has exactly that many octets, so reject values JS would otherwise coerce or truncate.
     if (!Number.isSafeInteger(dkLen) || dkLen < 0)
@@ -207,7 +205,7 @@ export function mgf1(hash: TArg<Hash>): TRet<VarLenHash> {
       o = o.subarray(hash.outputLen);
     }
     out.subarray(dkLen).fill(0);
-    return out.subarray(0, dkLen) as TRet<Uint8Array>;
+    return out.subarray(0, dkLen);
   };
 }
 /**
@@ -382,7 +380,7 @@ function RSAVP1(publicKey: { n: bigint; e: bigint }, s: bigint): bigint | false 
 export function keygen(
   nlen: number,
   e: bigint = _65537n,
-  randFn: TArg<RandFn> = randomBytes
+  randFn: RandFn = randomBytes
 ): { publicKey: PublicKey; privateKey: { d: bigint; e: bigint; n: bigint } } {
   if (!Number.isSafeInteger(nlen) || nlen <= 0) throw new Error('wrong nlen');
   for (;;) {
@@ -418,17 +416,13 @@ export function keygen(
  * deepStrictEqual(kem.decrypt(alice.privateKey, encrypted), msg);
  * ```
  */
-export const OAEP = (
-  hash: TArg<Hash>,
-  mgfHash: TArg<VarLenHash>,
-  label: TArg<Uint8Array> = Uint8Array.of()
-): TRet<KEM> => {
+export const OAEP = (hash: Hash, mgfHash: VarLenHash, label: Uint8Array = Uint8Array.of()): KEM => {
   const labelBytes = ensureBytes('label', label);
   // Steps 7.1.1 2a / 7.1.2 3a: lHash depends only on the fixed label,
   // so it is computed once per scheme instead of once per operation.
   const lHash = hash(labelBytes);
   return {
-    encrypt(publicKey: PublicKey, M: TArg<Uint8Array>): TRet<Uint8Array> {
+    encrypt(publicKey: PublicKey, M: Uint8Array): Uint8Array<ArrayBuffer> {
       validatePublicKey(publicKey);
       const msg = ensureBytes('message', M);
       const { n } = publicKey;
@@ -439,15 +433,15 @@ export const OAEP = (
       const DB = concatBytes(lHash, PS, new Uint8Array([0x01]), msg); // Step 2c: DB = lHash || PS || 0x01 || M
       const seed = randomBytes(hash.outputLen); // Step 2d
       const dbMask = mgfHash(seed, { dkLen: k - hash.outputLen - 1 }); // Step 2e
-      const maskedDB = DB.map((byte, idx) => byte ^ dbMask[idx]) as TRet<Uint8Array>; // Step 2f
+      const maskedDB = DB.map((byte, idx) => byte ^ dbMask[idx]); // Step 2f
       const seedMask = mgfHash(maskedDB, { dkLen: hash.outputLen }); // Step 2g
-      const maskedSeed = seed.map((byte, idx) => byte ^ seedMask[idx]) as TRet<Uint8Array>; // Step 2h
+      const maskedSeed = seed.map((byte, idx) => byte ^ seedMask[idx]); // Step 2h
       const EM = concatBytes(new Uint8Array([0x00]), maskedSeed, maskedDB); // Step 2i
       const m = OS2IP(EM); // Step 3a
       const c = RSAEP(publicKey, m); // Step 3b
       return I2OSP(c, k); // Step 3c
     },
-    decrypt(privateKey: PrivateKey, C: TArg<Uint8Array>): TRet<Uint8Array> {
+    decrypt(privateKey: PrivateKey, C: Uint8Array): Uint8Array<ArrayBuffer> {
       validatePrivateKey(privateKey);
       const ciphertext = ensureBytes('ciphertext', C);
       const { n } = privateKey;
@@ -463,10 +457,10 @@ export const OAEP = (
       const EM = I2OSP(m, k); // Step 2c
       // Step 3b
       const Y = EM[0];
-      const maskedSeed = EM.subarray(1, 1 + hash.outputLen) as TRet<Uint8Array>;
-      const maskedDB = EM.subarray(1 + hash.outputLen) as TRet<Uint8Array>;
+      const maskedSeed = EM.subarray(1, 1 + hash.outputLen);
+      const maskedDB = EM.subarray(1 + hash.outputLen);
       const seedMask = mgfHash(maskedDB, { dkLen: hash.outputLen }); // Step 3c
-      const seed = maskedSeed.map((byte, idx) => byte ^ seedMask[idx]) as TRet<Uint8Array>; // Step 3d
+      const seed = maskedSeed.map((byte, idx) => byte ^ seedMask[idx]); // Step 3d
       const dbMask = mgfHash(seed, { dkLen: k - hash.outputLen - 1 }); // Step 3e
       const DB = maskedDB.map((byte, idx) => byte ^ dbMask[idx]); // Step 3f
       const lHashPrime = DB.subarray(0, hash.outputLen); // Step 3g
@@ -476,28 +470,24 @@ export const OAEP = (
         throw new Error('decryption error');
       // PS should be zeros
       for (let i = 0; i < idx; i++) if (rest[i] !== 0) throw new Error('decryption error');
-      return rest.subarray(idx + 1) as TRet<Uint8Array>;
+      return rest.subarray(idx + 1);
     },
   };
 };
 
 // PSS
-type PSSOpts = { hash: TArg<Hash>; mgfHash: TArg<VarLenHash>; sLen: number };
+type PSSOpts = { hash: Hash; mgfHash: VarLenHash; sLen: number };
 
-function fixShake(hash: TArg<Hash>) {
+function fixShake(hash: Hash) {
   // TODO: find better solution.
   // Problem is that spec requires different outputLen for shake, so we patch it here
   // FIPS 186-5 §5.4(b): RSASSA-PSS uses SHAKE128/SHAKE256 with fixed 32/64-byte Hash output, so the built-in SHAKE helpers are wrapped before RFC 8017 EMSA-PSS reads hash.outputLen.
-  if (hash !== shake128 && hash !== shake256) return hash;
-  const dkLen = hash === shake128 ? 32 : 64;
-  return hashOutputLen(hash, dkLen);
+  if (hash === shake128) return hashOutputLen(shake128, 32);
+  if (hash === shake256) return hashOutputLen(shake256, 64);
+  return hash;
 }
 
-function EMSA_PSS_ENCODE(
-  M: TArg<Uint8Array>,
-  emBits: number,
-  opts: TArg<PSSOpts>
-): TRet<Uint8Array> {
+function EMSA_PSS_ENCODE(M: Uint8Array, emBits: number, opts: PSSOpts): Uint8Array<ArrayBuffer> {
   let { hash, mgfHash, sLen } = opts;
   hash = fixShake(hash);
   const msg = ensureBytes('message', M);
@@ -511,7 +501,7 @@ function EMSA_PSS_ENCODE(
   const salt = sLen === 0 ? Uint8Array.of() : randomBytes(sLen); // Step 4
   // Step 5: Let M' = (0x)00 00 00 00 00 00 00 00 || mHash || salt
   const Mprime = concatBytes(new Uint8Array(8), mHash, salt); // Step 5
-  const H = hash(Mprime) as TRet<Uint8Array>; // Step 6
+  const H = hash(Mprime); // Step 6
   const PS = new Uint8Array(emLen - sLen - hash.outputLen - 2); // Step 7
   const DB = concatBytes(PS, new Uint8Array([0x01]), salt); // Step 8: DB = PS || 0x01 || salt
   const dbMask = mgfHash(H, { dkLen: emLen - hash.outputLen - 1 }); // Step 9
@@ -521,12 +511,7 @@ function EMSA_PSS_ENCODE(
   return concatBytes(maskedDB, H, new Uint8Array([0xbc])); // Step 12: EM = maskedDB || H || 0xbc
 }
 
-function EMSA_PSS_VERIFY(
-  M: TArg<Uint8Array>,
-  EM: TArg<Uint8Array>,
-  emBits: number,
-  opts: TArg<PSSOpts>
-): boolean {
+function EMSA_PSS_VERIFY(M: Uint8Array, EM: Uint8Array, emBits: number, opts: PSSOpts): boolean {
   let { hash, mgfHash, sLen } = opts;
   hash = fixShake(hash);
   const msg = ensureBytes('message', M);
@@ -538,8 +523,8 @@ function EMSA_PSS_VERIFY(
   const mHash = hash(msg); // Step 2
   if (emLen < hash.outputLen + sLen + 2) return false; // Step 3
   if (encoded[encoded.length - 1] !== 0xbc) return false; // Step 4
-  const maskedDB = encoded.subarray(0, emLen - hash.outputLen - 1) as TRet<Uint8Array>; // Step 5
-  const H = encoded.subarray(emLen - hash.outputLen - 1, emLen - 1) as TRet<Uint8Array>; // Step 5
+  const maskedDB = encoded.subarray(0, emLen - hash.outputLen - 1); // Step 5
+  const H = encoded.subarray(emLen - hash.outputLen - 1, emLen - 1); // Step 5
   // Step 6: Check the leftmost bits of maskedDB
   const leftmostBits = 8 * emLen - emBits;
   if (maskedDB[0] >> (8 - leftmostBits) !== 0) return false;
@@ -578,12 +563,8 @@ function EMSA_PSS_VERIFY(
  * deepStrictEqual(signer.verify(alice.publicKey, msg, sig), true);
  * ```
  */
-export const PSS = (
-  hash: TArg<Hash>,
-  mgfHash: TArg<VarLenHash>,
-  sLen: number = 0
-): TRet<Signer> => ({
-  sign(privateKey: PrivateKey, M: TArg<Uint8Array>): TRet<Uint8Array> {
+export const PSS = (hash: Hash, mgfHash: VarLenHash, sLen: number = 0): Signer => ({
+  sign(privateKey: PrivateKey, M: Uint8Array): Uint8Array<ArrayBuffer> {
     validatePrivateKey(privateKey);
     M = ensureBytes('message', M);
     const { n } = privateKey;
@@ -595,7 +576,7 @@ export const PSS = (
     // RFC 8017 §8.1.1 step 2c serializes the signature representative to k octets; emLen only describes the EMSA-PSS encoded message width.
     return I2OSP(s, k); // Step 2c
   },
-  verify(publicKey: PublicKey, M: TArg<Uint8Array>, S: TArg<Uint8Array>): boolean {
+  verify(publicKey: PublicKey, M: Uint8Array, S: Uint8Array): boolean {
     validatePublicKey(publicKey);
     M = ensureBytes('message', M);
     S = ensureBytes('signature', S);
@@ -627,11 +608,11 @@ export const PSS = (
  * @throws Will throw an error if the message is too long or intended encoded message length is too short.
  */
 function EMSA_PKCS1_V1_5_ENCODE(
-  hash: TArg<Hash>,
-  prefix: TArg<Uint8Array>,
-  M: TArg<Uint8Array>,
+  hash: Hash,
+  prefix: Uint8Array,
+  M: Uint8Array,
   emLen: number
-): TRet<Uint8Array> {
+): Uint8Array<ArrayBuffer> {
   const H = hash(ensureBytes('message', M));
   // RFC 8017 §9.2 step 2: prefix is the DER DigestInfo prefix for this hash; the built-in SHA-1/SHA-2 PKCS#1 v1.5 variants use the Appendix B.1 NULL-parameter encodings.
   const T = concatBytes(prefix, H);
@@ -659,8 +640,8 @@ function EMSA_PKCS1_V1_5_ENCODE(
  * deepStrictEqual(PKCS1_KEM.decrypt(alice.privateKey, encrypted), msg);
  * ```
  */
-export const PKCS1_KEM: TRet<KEM> = /* @__PURE__ */ Object.freeze({
-  encrypt(publicKey: PublicKey, M: TArg<Uint8Array>): TRet<Uint8Array> {
+export const PKCS1_KEM: KEM = /* @__PURE__ */ Object.freeze({
+  encrypt(publicKey: PublicKey, M: Uint8Array): Uint8Array<ArrayBuffer> {
     validatePublicKey(publicKey);
     M = ensureBytes('message', M);
     const { n } = publicKey;
@@ -680,7 +661,7 @@ export const PKCS1_KEM: TRet<KEM> = /* @__PURE__ */ Object.freeze({
     const c = RSAEP(publicKey, m); // Step 3b
     return I2OSP(c, k); // Step 3c
   },
-  decrypt(privateKey: PrivateKey, C: TArg<Uint8Array>): TRet<Uint8Array> {
+  decrypt(privateKey: PrivateKey, C: Uint8Array): Uint8Array<ArrayBuffer> {
     validatePrivateKey(privateKey);
     C = ensureBytes('ciphertext', C);
     const { n } = privateKey;
@@ -706,7 +687,7 @@ export const PKCS1_KEM: TRet<KEM> = /* @__PURE__ */ Object.freeze({
     }
     // PS length must be at least 8 octets
     if (sepIdx === -1 || sepIdx < 10) throw new Error('decryption error');
-    return EM.subarray(sepIdx + 1) as TRet<Uint8Array>; // Step 4
+    return EM.subarray(sepIdx + 1); // Step 4
   },
 });
 
@@ -719,21 +700,21 @@ export interface IPKCS {
    * @param S - Signature bytes to verify.
    * @returns `true` when the signature is valid.
    */
-  verify(publicKey: PublicKey, M: TArg<Uint8Array>, S: TArg<Uint8Array>): boolean;
+  verify(publicKey: PublicKey, M: Uint8Array, S: Uint8Array): boolean;
   /**
    * Signs one message with PKCS#1 v1.5.
    * @param privateKey - RSA private key used for signing.
    * @param M - Message bytes to sign.
    * @returns Signature bytes.
    */
-  sign(privateKey: PrivateKey, M: TArg<Uint8Array>): TRet<Uint8Array>;
+  sign(privateKey: PrivateKey, M: Uint8Array): Uint8Array<ArrayBuffer>;
 }
 /** RSASSA-PKCS1-v1_5: old Signature Scheme with Appendix (SSA) as first standardized in version 1.5 of PKCS #1. */
-const PKCS1 = (hash: TArg<Hash>, prefixHex: string): TRet<IPKCS> => {
+const PKCS1 = (hash: Hash, prefixHex: string): IPKCS => {
   const prefix = hexToBytes(prefixHex);
   return /* @__PURE__ */ Object.freeze({
     // RFC 8017 §8.2 uses EMSA-PKCS1-v1_5 as a scheme parameter, so hash and prefix must stay paired for the same DigestInfo encoding.
-    verify(publicKey: PublicKey, M: TArg<Uint8Array>, S: TArg<Uint8Array>): boolean {
+    verify(publicKey: PublicKey, M: Uint8Array, S: Uint8Array): boolean {
       validatePublicKey(publicKey);
       M = ensureBytes('message', M);
       S = ensureBytes('signature', S);
@@ -748,7 +729,7 @@ const PKCS1 = (hash: TArg<Hash>, prefixHex: string): TRet<IPKCS> => {
       const EMprime = EMSA_PKCS1_V1_5_ENCODE(hash, prefix, M, k); // Step 3
       return equalBytes(EM, EMprime); // Step 4
     },
-    sign(privateKey: PrivateKey, M: TArg<Uint8Array>): TRet<Uint8Array> {
+    sign(privateKey: PrivateKey, M: Uint8Array): Uint8Array<ArrayBuffer> {
       validatePrivateKey(privateKey);
       M = ensureBytes('message', M);
       const { n } = privateKey;
@@ -768,43 +749,40 @@ const PKCS1 = (hash: TArg<Hash>, prefixHex: string): TRet<IPKCS> => {
  * `sign()` for new signatures; retain this helper only where old SHA-1 signatures must be verified.
  */
 // RFC 8017 §9.2 note 1 / Appendix B.1: `3021300906052b0e03021a05000414` is the DER DigestInfo prefix for id-sha1 with NULL parameters and a 20-byte digest.
-export const PKCS1_SHA1: TRet<IPKCS> = /* @__PURE__ */ PKCS1(
-  sha1,
-  '3021300906052b0e03021a05000414'
-);
+export const PKCS1_SHA1: IPKCS = /* @__PURE__ */ PKCS1(sha1, '3021300906052b0e03021a05000414');
 /** PKCS#1 v1.5 signer using SHA-224. */
 // RFC 8017 §9.2 note 1 / Appendix B.1: `302d300d06096086480165030402040500041c` is the DER DigestInfo prefix for id-sha224 with NULL parameters and a 28-byte digest.
-export const PKCS1_SHA224: TRet<IPKCS> = /* @__PURE__ */ PKCS1(
+export const PKCS1_SHA224: IPKCS = /* @__PURE__ */ PKCS1(
   sha224,
   '302d300d06096086480165030402040500041c'
 );
 /** PKCS#1 v1.5 signer using SHA-256. */
 // RFC 8017 §9.2 note 1 / Appendix B.1: `3031300d060960864801650304020105000420` is the DER DigestInfo prefix for id-sha256 with NULL parameters and a 32-byte digest.
-export const PKCS1_SHA256: TRet<IPKCS> = /* @__PURE__ */ PKCS1(
+export const PKCS1_SHA256: IPKCS = /* @__PURE__ */ PKCS1(
   sha256,
   '3031300d060960864801650304020105000420'
 );
 /** PKCS#1 v1.5 signer using SHA-384. */
 // RFC 8017 §9.2 note 1 / Appendix B.1: `3041300d060960864801650304020205000430` is the DER DigestInfo prefix for id-sha384 with NULL parameters and a 48-byte digest.
-export const PKCS1_SHA384: TRet<IPKCS> = /* @__PURE__ */ PKCS1(
+export const PKCS1_SHA384: IPKCS = /* @__PURE__ */ PKCS1(
   sha384,
   '3041300d060960864801650304020205000430'
 );
 /** PKCS#1 v1.5 signer using SHA-512. */
 // RFC 8017 §9.2 note 1 / Appendix B.1: `3051300d060960864801650304020305000440` is the DER DigestInfo prefix for id-sha512 with NULL parameters and a 64-byte digest.
-export const PKCS1_SHA512: TRet<IPKCS> = /* @__PURE__ */ PKCS1(
+export const PKCS1_SHA512: IPKCS = /* @__PURE__ */ PKCS1(
   sha512,
   '3051300d060960864801650304020305000440'
 );
 /** PKCS#1 v1.5 signer using SHA-512/224. */
 // RFC 8017 §9.2 note 1 / Appendix B.1: `302d300d06096086480165030402050500041c` is the DER DigestInfo prefix for id-sha512-224 with NULL parameters and a 28-byte digest.
-export const PKCS1_SHA512_224: TRet<IPKCS> = /* @__PURE__ */ PKCS1(
+export const PKCS1_SHA512_224: IPKCS = /* @__PURE__ */ PKCS1(
   sha512_224,
   '302d300d06096086480165030402050500041c'
 );
 /** PKCS#1 v1.5 signer using SHA-512/256. */
 // RFC 8017 §9.2 note 1 / Appendix B.1: `3031300d060960864801650304020605000420` is the DER DigestInfo prefix for id-sha512-256 with NULL parameters and a 32-byte digest.
-export const PKCS1_SHA512_256: TRet<IPKCS> = /* @__PURE__ */ PKCS1(
+export const PKCS1_SHA512_256: IPKCS = /* @__PURE__ */ PKCS1(
   sha512_256,
   '3031300d060960864801650304020605000420'
 );
@@ -815,25 +793,25 @@ export const PKCS1_SHA512_256: TRet<IPKCS> = /* @__PURE__ */ PKCS1(
 // emit them, and switching would break compatibility with that ecosystem.
 /** PKCS#1 v1.5 signer using SHA3-224. */
 // RFC 9688 §2 / module mda-sha3-224 says the DigestInfo hash AlgorithmIdentifier should omit parameters; policy above keeps the NULL-parameter prefix for OpenSSL/Node compatibility.
-export const PKCS1_SHA3_224: TRet<IPKCS> = /* @__PURE__ */ PKCS1(
+export const PKCS1_SHA3_224: IPKCS = /* @__PURE__ */ PKCS1(
   sha3_224,
   '302d300d06096086480165030402070500041c'
 );
 /** PKCS#1 v1.5 signer using SHA3-256. */
 // RFC 9688 §2 / module mda-sha3-256 says the DigestInfo hash AlgorithmIdentifier should omit parameters; policy above keeps the NULL-parameter prefix for OpenSSL/Node compatibility.
-export const PKCS1_SHA3_256: TRet<IPKCS> = /* @__PURE__ */ PKCS1(
+export const PKCS1_SHA3_256: IPKCS = /* @__PURE__ */ PKCS1(
   sha3_256,
   '3031300d060960864801650304020805000420'
 );
 /** PKCS#1 v1.5 signer using SHA3-384. */
 // RFC 9688 §2 / module mda-sha3-384 says the DigestInfo hash AlgorithmIdentifier should omit parameters; policy above keeps the NULL-parameter prefix for OpenSSL/Node compatibility.
-export const PKCS1_SHA3_384: TRet<IPKCS> = /* @__PURE__ */ PKCS1(
+export const PKCS1_SHA3_384: IPKCS = /* @__PURE__ */ PKCS1(
   sha3_384,
   '3041300d060960864801650304020905000430'
 );
 /** PKCS#1 v1.5 signer using SHA3-512. */
 // RFC 9688 §2 / module mda-sha3-512 says the DigestInfo hash AlgorithmIdentifier should omit parameters; policy above keeps the NULL-parameter prefix for OpenSSL/Node compatibility.
-export const PKCS1_SHA3_512: TRet<IPKCS> = /* @__PURE__ */ PKCS1(
+export const PKCS1_SHA3_512: IPKCS = /* @__PURE__ */ PKCS1(
   sha3_512,
   '3051300d060960864801650304020a05000440'
 );

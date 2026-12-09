@@ -1,5 +1,4 @@
 /*! micro-rsa-dsa-dh - MIT License (c) 2024 Paul Miller (paulmillr.com) */
-import { type TArg, type TRet } from '@noble/hashes/utils.js';
 import {
   abytes,
   anumber,
@@ -11,12 +10,12 @@ import {
 export { type TArg, type TRet } from '@noble/hashes/utils.js';
 
 /** Secure PRNG function like `randomBytes()` from `@noble/hashes/utils`. */
-export type RandFn = (bytes: number) => TRet<Uint8Array>;
+export type RandFn = (bytes: number) => Uint8Array;
 
 /** Hash function with noble-style metadata and incremental API. */
 export type Hash = {
   /** Hash one message in a single call. */
-  (message: TArg<Uint8Array>): TRet<Uint8Array>;
+  (message: Uint8Array): Uint8Array;
   /** Digest size in bytes. */
   outputLen: number;
   /** Internal compression block size in bytes. */
@@ -61,10 +60,10 @@ function abignumber(n: number | bigint) {
  */
 export function ensureBytes(
   title: string,
-  hex: TArg<Hex>,
+  hex: Hex,
   expectedLength?: number
-): TRet<Uint8Array> {
-  let res: Uint8Array;
+): Uint8Array<ArrayBuffer> {
+  let res: Uint8Array<ArrayBuffer>;
   if (typeof hex === 'string') {
     try {
       res = hexToBytes(hex);
@@ -87,7 +86,7 @@ export function ensureBytes(
   const len = res.length;
   if (typeof expectedLength === 'number' && len !== expectedLength)
     throw new RangeError(`${title} expected ${expectedLength} bytes, got ${len}`);
-  return res as TRet<Uint8Array>;
+  return res;
 }
 
 /**
@@ -104,14 +103,14 @@ export function ensureBytes(
  * I2OSP(258n, 2);
  * ```
  */
-export function I2OSP(x: bigint, xLen: number): TRet<Uint8Array> {
+export function I2OSP(x: bigint, xLen: number): Uint8Array<ArrayBuffer> {
   // RFC 8017 §4.1 defines `x` as a "nonnegative integer to be converted";
   // step 1 separately rejects values that exceed the requested octet length.
   if (x < _0n) throw new RangeError('integer must be nonnegative');
   if (x >= _1n << BigInt(8 * xLen)) throw new RangeError('integer too large');
-  if (xLen === 0) return new Uint8Array(0) as TRet<Uint8Array>; // x = 0 here
+  if (xLen === 0) return new Uint8Array(0); // x = 0 here
   // Native radix conversion is much faster than a per-byte bigint shift loop.
-  return hexToBytes(x.toString(16).padStart(2 * xLen, '0')) as TRet<Uint8Array>;
+  return hexToBytes(x.toString(16).padStart(2 * xLen, '0'));
 }
 
 /**
@@ -126,7 +125,7 @@ export function I2OSP(x: bigint, xLen: number): TRet<Uint8Array> {
  * OS2IP(Uint8Array.from([1, 2]));
  * ```
  */
-export function OS2IP(X: TArg<Uint8Array>): bigint {
+export function OS2IP(X: Uint8Array): bigint {
   // RFC 8017 §4.2 takes an octet string `X`; use the noble-hashes byte assertion
   // so non-octet typed arrays cannot feed negative or wider-than-octet values here.
   X = abytes(X, undefined, 'OS2IP');
@@ -278,7 +277,7 @@ export function sqrt(n: bigint): bigint {
   // tighter guess saves Newton iterations.
   const bitLen = n.toString(2).length;
   let b: bigint = _1n << BigInt((bitLen >> 1) + 1);
-  for (let a: bigint = (n / b + b) >> _1n; b !== a && b !== a - _1n; ) {
+  for (let a: bigint = (n / b + b) >> _1n; b !== a && b !== a - _1n;) {
     b = a;
     a = (n / b + b) >> _1n;
   }
@@ -301,7 +300,7 @@ export function sqrt(n: bigint): bigint {
  * randomBits(128);
  * ```
  */
-export function randomBits(bits: number, randFn: TArg<RandFn> = randomBytes): bigint {
+export function randomBits(bits: number, randFn: RandFn = randomBytes): bigint {
   // Downstream FIPS callers use integer bit lengths for Miller-Rabin bases and
   // RSA prime candidates; reject invalid public helper inputs before RNG reads.
   if (!Number.isSafeInteger(bits) || bits <= 0)
@@ -357,12 +356,12 @@ export function numberToHexUnpadded(num: number | bigint): string {
  * numberToBytesBE(255n, 2);
  * ```
  */
-export function numberToBytesBE(n: number | bigint, len: number): TRet<Uint8Array> {
+export function numberToBytesBE(n: number | bigint, len: number): Uint8Array<ArrayBuffer> {
   anumber(len);
   n = abignumber(n);
   const res = hexToBytes(n.toString(16).padStart(len * 2, '0'));
   if (res.length !== len) throw new RangeError('number too large');
-  return res as TRet<Uint8Array>;
+  return res;
 }
 
 /**
@@ -376,8 +375,8 @@ export function numberToBytesBE(n: number | bigint, len: number): TRet<Uint8Arra
  * numberToVarBytesBE(255n);
  * ```
  */
-export function numberToVarBytesBE(n: number | bigint): TRet<Uint8Array> {
-  return hexToBytes(numberToHexUnpadded(n)) as TRet<Uint8Array>; // validates n internally
+export function numberToVarBytesBE(n: number | bigint): Uint8Array<ArrayBuffer> {
+  return hexToBytes(numberToHexUnpadded(n)); // validates n internally
 }
 
 /**
@@ -392,7 +391,7 @@ export function numberToVarBytesBE(n: number | bigint): TRet<Uint8Array> {
  * bytesToNumber(Uint8Array.from([1, 2]));
  * ```
  */
-export function bytesToNumber(bytes: TArg<Uint8Array>): bigint {
+export function bytesToNumber(bytes: Uint8Array): bigint {
   return hexToNumber(bytesToHex(bytes));
 }
 
@@ -465,10 +464,10 @@ export function getMinHashLength(fieldOrder: bigint): number {
  * ```
  */
 export function mapHashToField(
-  key: TArg<Uint8Array>,
+  key: Uint8Array,
   fieldOrder: bigint,
   min: bigint = _1n
-): TRet<Uint8Array> {
+): Uint8Array<ArrayBuffer> {
   const len = key.length;
   const fieldLen = getFieldBytesLength(fieldOrder);
   const minLen = getMinHashLength(fieldOrder);

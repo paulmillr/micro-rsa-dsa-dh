@@ -1,5 +1,11 @@
 # Changelog for micro-rsa-dsa-dh
 
+## 0.5.0 (unreleased)
+
+- Massively simplify types. **Requires typescript 5.7+.** All input and return types
+  have dropped temporary TArg / TRet wrappers, which ensured work on older typescript 5.6.
+- Upgrade noble-ciphers and noble-hashes to 2.5.0
+
 ## 0.4.0 (2026-08-29)
 
 - Hardened all algorithms: stricter parameter and type validation across RSA, DSA, DH, ElGamal and primality testing

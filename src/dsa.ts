@@ -67,15 +67,19 @@ export const DER: DERApi = /* @__PURE__ */ Object.freeze({
   Err: DERErr satisfies typeof DERErr as typeof DERErr,
   _parseInt(data: Uint8Array): { d: bigint; l: Uint8Array } {
     const { Err: E } = DER;
+    if (!isBytes(data)) throw new E('Invalid signature integer: expected bytes');
     if (data.length < 2 || data[0] !== 0x02) throw new E('Invalid signature integer tag');
     const len = data[1];
+    // Short-form DER lengths are in [1, 127]; octets >= 0x80 indicate long-form/indefinite length.
+    if (!len || len >= 0x80) throw new E('Invalid signature integer: wrong length');
     const res = data.subarray(2, len + 2);
-    if (!len || res.length !== len) throw new E('Invalid signature integer: wrong length');
+    if (res.length !== len) throw new E('Invalid signature integer: wrong length');
     // https://crypto.stackexchange.com/a/57734 Leftmost bit of first byte is 'negative' flag,
     // since we always use positive integers here. It must always be empty:
     // - add zero byte if exists
     // - if next byte doesn't have a flag, leading zero is not allowed (minimal encoding)
     if (res[0] & 0b10000000) throw new E('Invalid signature integer: negative');
+    if (res.length === 1 && res[0] === 0x00) throw new E('Invalid signature integer: zero');
     if (res[0] === 0x00 && !(res[1] & 0b10000000))
       throw new E('Invalid signature integer: unnecessary leading zero');
     return { d: bytesToNumber(res), l: data.subarray(len + 2) }; // d is data, l is left
@@ -83,20 +87,32 @@ export const DER: DERApi = /* @__PURE__ */ Object.freeze({
   toSig(hex: string | Uint8Array): DERSig {
     // parse DER signature
     const { Err: E } = DER;
-    const data = typeof hex === 'string' ? hexToBytes(hex) : hex;
-    //ut.abytes(data);
-    let l = data.length;
-    if (l < 2 || data[0] != 0x30) throw new E('Invalid signature tag');
-    if (data[1] !== l - 2) throw new E('Invalid signature: incorrect length');
+    let data: Uint8Array;
+    if (typeof hex === 'string') {
+      try {
+        data = hexToBytes(hex);
+      } catch {
+        throw new E('Invalid signature: invalid hex');
+      }
+    } else if (isBytes(hex)) {
+      data = hex;
+    } else {
+      throw new E('Invalid signature: expected hex string or Uint8Array');
+    }
+    const l = data.length;
+    if (l < 2 || data[0] !== 0x30) throw new E('Invalid signature tag');
+    if (data[1] >= 0x80 || data[1] !== l - 2) throw new E('Invalid signature: incorrect length');
     const { d: r, l: sBytes } = DER._parseInt(data.subarray(2));
     const { d: s, l: rBytesLeft } = DER._parseInt(sBytes);
     if (rBytesLeft.length) throw new E('Invalid signature: left bytes after parsing');
     return { r, s };
   },
   hexFromSig(sig: DERSig): string {
-    // Callers must pass positive nonzero signature values; this serializer only adds
-    // DER sign-bit padding and does not sanitize invalid DSA components such as r = 0
-    // or s = 0.
+    const { Err: E } = DER;
+    if (sig === null || typeof sig !== 'object')
+      throw new E('Invalid signature: expected object');
+    if (typeof sig.r !== 'bigint' || typeof sig.s !== 'bigint' || sig.r <= _0n || sig.s <= _0n)
+      throw new E('Invalid signature: r and s must be positive bigints');
     // Add leading zero if first byte has negative bit enabled. More details in '_parseInt'
     const slice = (s: string): string => (Number.parseInt(s[0], 16) & 0b1000 ? '00' + s : s);
     const h = (num: number | bigint) => {
@@ -107,19 +123,26 @@ export const DER: DERApi = /* @__PURE__ */ Object.freeze({
     const r = slice(h(sig.r));
     const shl = s.length / 2;
     const rhl = r.length / 2;
+    const totalLen = rhl + shl + 4;
+    if (rhl >= 0x80 || shl >= 0x80 || totalLen >= 0x80)
+      throw new E('Invalid signature: exceeds short-form DER length');
     const sl = h(shl);
     const rl = h(rhl);
-    return `30${h(rhl + shl + 4)}02${rl}${r}02${sl}${s}`;
+    return `30${h(totalLen)}02${rl}${r}02${sl}${s}`;
   },
 });
 
-// Table C.1. Minimum number of Miller-Rabin iterations for DSA
+// Table C.1 (MR + Lucas column): valid only for randomly generated prime candidates (genDSAPrimes).
 // FIPS 186-5 no longer includes DSA prime-generation algorithms, so the legacy DSA
 // helpers keep their supported Miller-Rabin round counts inline.
 const isProbablePrimeDSA_P = (L: number, n: bigint, randFn: RandFn = randomBytes) =>
   isProbablePrime(n, L === 3072 ? 2 : 3, randFn);
 const isProbablePrimeDSA_Q = (N: number, n: bigint, randFn: RandFn = randomBytes) =>
   isProbablePrime(n, N === 160 ? 19 : N === 224 ? 24 : 27, randFn);
+// Table C.1 (MR-only worst-case column): required for validating untrusted imported domains,
+// where candidates may be adversarially crafted (4^-k <= 2^-80 / 2^-112 / 2^-128), in addition
+// to deterministic base-2 Miller-Rabin and the Strong Lucas test inside isProbablePrime().
+const dsaImportPrimeIterations = (L: number): number => (L === 1024 ? 40 : L === 2048 ? 56 : 64);
 
 const DSA_SIZE_PAIRS: Readonly<Record<number, readonly number[]>> = /* @__PURE__ */ Object.freeze({
   // 1024/160 is retained as an explicitly supported legacy pair (~80-bit strength).
@@ -155,7 +178,8 @@ function validateDSADomain(p: bigint, q: bigint, g: bigint): void {
   if ((p - _1n) % q !== _0n) throw new Error('invalid DSA domain relation');
   const primesCached = validatedDSAPrimes.some((primes) => primes.p === p && primes.q === q);
   if (!primesCached) {
-    if (!isProbablePrimeDSA_Q(N, q) || !isProbablePrimeDSA_P(L, p))
+    const iters = dsaImportPrimeIterations(L);
+    if (!isProbablePrime(q, iters) || !isProbablePrime(p, iters))
       throw new Error('non-prime DSA parameters');
     cacheValidated(validatedDSAPrimes, { p, q });
   }
@@ -205,6 +229,9 @@ function genDSAPrimes(
   // checking N so unsupported sizes fail as input errors, not internal TypeErrors.
   requireDSASizePair(L, N);
   const outlen = hash.outputLen * 8;
+  // FIPS 186-4 §4.2 / Appendix A.1.1.2 step 2: hash output length must be at least N bits;
+  // otherwise q = 2^(N-1) + U + 1 - (U % 2) has forced leading zero bits and reduced entropy.
+  if (outlen < N) throw new Error(`hash output length (${outlen}) must be >= N (${N})`);
   // NOTE: we ask user to provide seed instead
   if (!Number.isSafeInteger(seed) && !isBytes(seed) && seed !== undefined)
     throw new Error('wrong seed: should be number of bits or Uint8Array');
@@ -241,9 +268,9 @@ function genDSAPrimes(
         const seedWithOffset = (seedNum + offset + BigInt(j)) % pow2seedlen;
         V.push(bytesToNumber(hash(numberToBytesBE(seedWithOffset, seedBytesLen))));
       }
-      let W = V[0];
+      let W = n === 0 ? V[0] % pow2b : V[0];
       for (let i = 1; i < n; i++) W += V[i] << shifts[i];
-      W += (V[n] % pow2b) << shifts[n]; // 11.2
+      if (n > 0) W += (V[n] % pow2b) << shifts[n]; // 11.2
       const X = W + pMin; // 11.3: 0 ≤ W < 2L–1; hence, 2L–1 ≤ X < 2L
       const c = X % q2; // 11.4
       const p = X - (c - _1n); // 11.5: p ≡ 1 (mod 2q).
@@ -333,13 +360,22 @@ export function genDSAParams(
   return { ...res, index, g };
 }
 
+/** Options for DSA signature generation. */
+export type DSASignOptions = {
+  /**
+   * Optional extra entropy for hedged RFC 6979 §3.6 nonce derivation.
+   * Pass `true` to mix fresh random bytes, or pass explicit entropy bytes.
+   */
+  extraEntropy?: Uint8Array | boolean;
+};
+
 type Pred<T> = (v: Uint8Array<ArrayBuffer>) => T | undefined;
 type HmacFn = (key: Uint8Array, ...messages: Uint8Array[]) => Uint8Array<ArrayBuffer>;
 type Drbg<T> = (seed: Uint8Array, predicate: Pred<T>) => T;
 type DSAApi = {
   randomPrivateKey(): bigint;
   getPublicKey(privateKey: bigint): bigint;
-  sign(privateKey: bigint, message: Uint8Array): Uint8Array<ArrayBuffer>;
+  sign(privateKey: bigint, message: Uint8Array, options?: DSASignOptions): Uint8Array<ArrayBuffer>;
   verify(publicKey: bigint, msg: Uint8Array, sig: Uint8Array): boolean;
 };
 /**
@@ -475,23 +511,41 @@ export const DSA = (params: DSAParams): DSAApi => {
       pow(publicKey, q, p) === _1n
     );
   };
+  const blindBit = _1n << BigInt(63);
   return {
     randomPrivateKey(): bigint {
       return bytesToNumber(mapHashToField(randomBytes(getMinHashLength(q)), q));
     },
     getPublicKey: (privateKey: bigint): bigint => {
       validatePrivateKey(privateKey);
-      return pow(g, privateKey, p);
+      const rBlind = bytesToNumber(randomBytes(8)) | blindBit;
+      return pow(g, privateKey + rBlind * q, p);
     },
-    sign: (privateKey: bigint, message: Uint8Array): Uint8Array<ArrayBuffer> => {
+    sign: (
+      privateKey: bigint,
+      message: Uint8Array,
+      options?: DSASignOptions
+    ): Uint8Array<ArrayBuffer> => {
       validatePrivateKey(privateKey);
       const msg = ensureBytes('message', message);
+      let extraBytes: Uint8Array<ArrayBuffer> | undefined;
+      if (options !== undefined) {
+        if (options === null || typeof options !== 'object' || Array.isArray(options))
+          throw new TypeError('DSA: options should be object');
+        const { extraEntropy } = options;
+        if (extraEntropy === true) extraBytes = randomBytes(fieldBytes);
+        else if (extraEntropy !== undefined && extraEntropy !== false) {
+          extraBytes = ensureBytes('extraEntropy', extraEntropy);
+        }
+      }
       const mHash = hash(msg);
       const hmacFn = (key: Uint8Array, ...msgs: Uint8Array[]): Uint8Array<ArrayBuffer> =>
         hmac(hash, key, concatBytes(...msgs));
       const drbg = createHmacDrbg(hash.outputLen, fieldBytes, hmacFn);
       const h = mod(bits2int(mHash), q);
-      const seed = concatBytes(I2OSP(privateKey % q, fieldBytes), I2OSP(h, fieldBytes)); // Step D of RFC6979 3.2
+      const seedParts = [I2OSP(privateKey % q, fieldBytes), I2OSP(h, fieldBytes)];
+      if (extraBytes !== undefined && extraBytes.length > 0) seedParts.push(extraBytes);
+      const seed = concatBytes(...seedParts); // Step D of RFC6979 3.2 (+ §3.6 extraEntropy)
       const q1 = q - _1n;
       const { r, s } = drbg(seed, (kBytes) => {
         kBytes = kBytes.subarray(0, fieldBytes); // hash can be bigger than fieldBytes
@@ -499,11 +553,25 @@ export const DSA = (params: DSAParams): DSAApi => {
         if (!(_1n < k && k < q1)) return;
         // FIPS 186-4 §4.6 / RFC 6979 §2.4 step 5: if r = 0 or s = 0,
         // reject this k and generate a new one.
-        const r = pow(g, k, p) % q; // (g^k % p) % q
+        // Exponent blinding: g^q == 1 (mod p), so k + rBlind * q masks k's bit-length
+        // and Hamming weight from pow() without altering r.
+        const rBlind = bytesToNumber(randomBytes(8)) | blindBit;
+        const r = pow(g, k + rBlind * q, p) % q; // (g^k % p) % q
         if (r === _0n) return;
-        const ik = invert(k, q); // k^-1 mod q
+        // Multiplicative blinding for invert(k, q) masks Euclidean GCD steps on k.
+        const invBlind = bytesToNumber(mapHashToField(randomBytes(getMinHashLength(q)), q));
+        const ik = mod(invert(mod(k * invBlind, q), q) * invBlind, q); // k^-1 mod q
         const s = mod(ik * mod(h + r * privateKey, q), q);
         if (s === _0n) return;
+        // Fault-attack self-check: independently recompute r with a fresh blinding factor
+        // and verify k * s == h + r * privateKey (mod q).
+        const rBlindCheck = bytesToNumber(randomBytes(8)) | blindBit;
+        if (
+          pow(g, k + rBlindCheck * q, p) % q !== r ||
+          mod(k * s, q) !== mod(h + r * privateKey, q)
+        ) {
+          throw new Error('DSA: signature self-check failed');
+        }
         return { r, s };
       }) as DERSig; // Steps B, C, D, E, F, G, H
       // compact (P1363)

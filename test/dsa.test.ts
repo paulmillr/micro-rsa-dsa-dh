@@ -480,6 +480,70 @@ describe('DSA regressions', () => {
     const s = BigInt('0x' + bytesToHex(sig.subarray(20)));
     deepStrictEqual(d.verify(Y, msg, hexToBytes(dsa.DER.hexFromSig({ r, s }))), true);
   });
+
+  should('genDSAParams rejects hashes shorter than N bits', () => {
+    throws(() => dsa.genDSAParams(2048, 256, HASHES['SHA-1'], 1), /hash output length/);
+    throws(() => dsa.genDSAParams(2048, 256, HASHES['SHA-224'], 1), /hash output length/);
+    throws(() => dsa.genDSAParams(3072, 256, HASHES['SHA-224'], 1), /hash output length/);
+  });
+
+  should('sign supports hedged RFC 6979 extraEntropy', () => {
+    const d = dsa.DSA({ p: P, q: Q, g: G, hash: sha256 });
+    const msg = Uint8Array.from([1, 2, 3, 4]);
+    const det = d.sign(X, msg);
+    const hedged1 = d.sign(X, msg, { extraEntropy: Uint8Array.from([1, 2, 3, 4]) });
+    const hedged2 = d.sign(X, msg, { extraEntropy: Uint8Array.from([1, 2, 3, 5]) });
+    const hedgedRand = d.sign(X, msg, { extraEntropy: true });
+    deepStrictEqual(d.verify(Y, msg, det), true);
+    deepStrictEqual(d.verify(Y, msg, hedged1), true);
+    deepStrictEqual(d.verify(Y, msg, hedged2), true);
+    deepStrictEqual(d.verify(Y, msg, hedgedRand), true);
+    deepStrictEqual(bytesToHex(hedged1) !== bytesToHex(det), true);
+    deepStrictEqual(bytesToHex(hedged1) !== bytesToHex(hedged2), true);
+    deepStrictEqual(
+      bytesToHex(d.sign(X, msg, { extraEntropy: Uint8Array.from([1, 2, 3, 4]) })),
+      bytesToHex(hedged1)
+    );
+    throws(() => d.sign(X, msg, null as never), { name: 'TypeError' });
+  });
+
+  should('DER parser and serializer reject invalid lengths, types, and non-positive values', () => {
+    const { DER } = dsa;
+    // Long-form / indefinite length byte 0x80 must be rejected (not treated as 128).
+    const badSeq = new Uint8Array(130);
+    badSeq[0] = 0x30;
+    badSeq[1] = 0x80;
+    badSeq[2] = 0x02;
+    badSeq[3] = 0x7b;
+    badSeq[4] = 0x01;
+    badSeq[127] = 0x02;
+    badSeq[128] = 0x01;
+    badSeq[129] = 0x01;
+    throws(() => DER.toSig(badSeq), DER.Err);
+
+    const badInt = new Uint8Array(130);
+    badInt[0] = 0x02;
+    badInt[1] = 0x80;
+    badInt[2] = 0x01;
+    throws(() => DER._parseInt(badInt), DER.Err);
+
+    // Zero integer encoding 02 01 00 is rejected as invalid DSA integer.
+    throws(() => DER.toSig('3006020100020101'), DER.Err);
+    // Invalid hex and non-byte inputs throw DER.Err.
+    throws(() => DER.toSig('zz'), DER.Err);
+    throws(() => DER.toSig(null as never), DER.Err);
+    throws(() => DER.toSig([0x30, 6, 2, 1, 1, 2, 1, 2] as never), DER.Err);
+    throws(() => DER._parseInt([0x02, 1, 1] as never), DER.Err);
+
+    // hexFromSig rejects negative, zero, non-bigint, and >127-byte payloads.
+    throws(() => DER.hexFromSig({ r: -1n, s: 2n }), DER.Err);
+    throws(() => DER.hexFromSig({ r: 0n, s: 2n }), DER.Err);
+    throws(() => DER.hexFromSig({ r: 1n, s: 0n }), DER.Err);
+    throws(() => DER.hexFromSig(null as never), DER.Err);
+    throws(() => DER.hexFromSig({ r: 1n << 512n, s: 1n << 512n }), DER.Err);
+    // Valid short-form DER round-trips cleanly.
+    deepStrictEqual(DER.toSig(DER.hexFromSig({ r: 1n, s: 0x80n })), { r: 1n, s: 0x80n });
+  });
 });
 
 should.runWhen(import.meta.url);

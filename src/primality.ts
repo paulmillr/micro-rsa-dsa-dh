@@ -8,7 +8,6 @@ const _3n = /* @__PURE__ */ BigInt(3);
 const _4n = /* @__PURE__ */ BigInt(4);
 const _5n = /* @__PURE__ */ BigInt(5);
 const _7n = /* @__PURE__ */ BigInt(7);
-const _8n = /* @__PURE__ */ BigInt(8);
 
 // Non-deterministic Miller-Rabin test over random bases (multiple iterations).
 // This test is probabilistic and may produce false positives (pseudoprimes).
@@ -151,8 +150,10 @@ function isPerfectSquare(C: bigint): boolean {
 /**
  * This routine computes the Jacobi symbol. From FIPS186-5 (B.5 JACOBI SYMBOL ALGORITHM)
  * @param a - Value from the Lucas parameter search sequence.
- * @param n - Candidate integer being tested.
+ * @param n - Positive odd candidate integer being tested.
  * @returns Jacobi symbol for `(a / n)`.
+ * @throws On wrong argument types. {@link TypeError}
+ * @throws On non-positive or even modulus `n`. {@link RangeError}
  * @example
  * Jacobi symbols are used while selecting Lucas parameters.
  * ```ts
@@ -161,33 +162,35 @@ function isPerfectSquare(C: bigint): boolean {
  * ```
  */
 export function jacobi(a: bigint, n: bigint): number {
-  a = mod(a, n); // Step 1
-  if (a === _1n || n === _1n) return 1; // Step 2
-  if (a === _0n) return 0; // Step 3
-  // Step 4: Define e and a1 such that a = 2^e * a1, where a1 is odd
-  let e = 0;
-  while ((a & _1n) === _0n) {
-    a >>= _1n;
-    e++;
-  }
-  const a1 = a;
-  // Step 5
+  if (typeof a !== 'bigint' || typeof n !== 'bigint')
+    throw new TypeError('jacobi: expected bigint arguments');
+  if (n <= _0n || (n & _1n) === _0n)
+    throw new RangeError('jacobi: expected positive odd modulus');
+  let x = mod(a, n);
+  let m = n;
   let s = 1;
-  if (e % 2 !== 0) {
-    const mod8 = mod(n, _8n);
-    if (mod8 === _1n || mod8 === _7n) s = 1;
-    else if (mod8 === _3n || mod8 === _5n) s = -1;
+  while (x !== _0n) {
+    while ((x & _1n) === _0n) {
+      x >>= _1n;
+      const mod8 = m & _7n;
+      if (mod8 === _3n || mod8 === _5n) s = -s;
+    }
+    const tmp = x;
+    x = m;
+    m = tmp;
+    if ((x & _3n) === _3n && (m & _3n) === _3n) s = -s;
+    x %= m;
   }
-  if (mod(n, _4n) === _3n && mod(a1, _4n) === _3n) s = -s; // Step 6
-  const n1 = mod(n, a1); // Step 7
-  return s * jacobi(n1, a1); // Step 8
+  return m === _1n ? s : 0;
 }
 
 /**
- * (General) Lucas Probabilistic Primality Test (From FIPS186-5)
+ * Strong Lucas Probabilistic Primality Test using Selfridge's Method A
+ * (`D = 5, -7, 9, -11, ...`, `P = 1`, `Q = (1 - D) / 4`).
  * @param C - Positive integer candidate.
- * @returns `true` when the Lucas test accepts the candidate.
+ * @returns `true` when the strong Lucas test accepts the candidate.
  * @throws If the candidate is not a bigint. {@link TypeError}
+ * @throws On wrong argument ranges or values. {@link RangeError}
  * @throws If an internal Lucas invariant fails. {@link Error}
  * @example
  * Lucas complements Miller-Rabin in the Baillie-PSW test.
@@ -204,34 +207,51 @@ export function lucas(C: bigint): boolean {
   if (isPerfectSquare(C)) return false; // Step 1
   // Step 2: Find first D in sequence 5, -7, 9, -11, 13, -15, ...
   let D = _5n;
+  let Q = _0n;
   for (; ; D = -(D + (D > _0n ? _2n : -_2n))) {
     const js = jacobi(D, C);
-    // If Jacobi(D/C) is 0 for any D in the sequence, return COMPOSITE.
-    if (js === 0) return false;
-    // GCD check added in FIPS186-5
-    if (js === -1 && gcd(C, (_1n - D) / _4n) === _1n) break;
-  }
-  const K = C + _1n; // Step 3
-  const Kbin = K.toString(2);
-  const r = Kbin.length - 1; // Step 4
-  // prettier-ignore
-  let Ui = _1n, Vi = _1n; // Step 5
-  // Computes (A * (C + 1) / 2) % C
-  const half = K >> _1n; // (C + 1) / 2
-  const div2 = (A: bigint) => mod(A * half, C);
-  // Step 6: bit i of K is Kbin[r - i]; iterate i = r-1 ... 0
-  for (let j = 1; j <= r; j++) {
-    const Utemp = mod(Ui * Vi, C); // Step 6.1
-    const Vtemp = div2(Vi * Vi + Ui * Ui * D); // Step 6.2
-    if (Kbin.charCodeAt(j) === 49 /* '1' */) {
-      Ui = div2(Utemp + Vtemp); // Step 6.3.1
-      Vi = div2(Vtemp + Utemp * D); // Step 6.3.2
-    } else {
-      Ui = Utemp; // Step 6.3.3
-      Vi = Vtemp; // Step 6.3.4
+    // If Jacobi(D/C) is 0, |D| shares a factor with C; C is prime iff |D| === C (e.g. 5, 11).
+    if (js === 0) return (D < _0n ? -D : D) === C;
+    if (js === -1) {
+      Q = (_1n - D) / _4n;
+      const g = gcd(C, Q);
+      if (g === _1n) break;
+      if (g < C) return false;
     }
   }
-  return Ui === _0n; // Step 7
+  // Strong Lucas test: write C + 1 = d * 2^s with d odd and check U_d == 0 or V_{2^r d} == 0 (mod C).
+  const K = C + _1n;
+  let d = K;
+  let s = 0;
+  while ((d & _1n) === _0n) {
+    d >>= _1n;
+    s++;
+  }
+  const dbin = d.toString(2);
+  const Qmod = mod(Q, C);
+  // prettier-ignore
+  let Ui = _1n, Vi = _1n, Qk = Qmod;
+  const half = K >> _1n; // (C + 1) / 2
+  const div2 = (A: bigint) => mod(A * half, C);
+  for (let j = 1; j < dbin.length; j++) {
+    Ui = mod(Ui * Vi, C);
+    Vi = mod(Vi * Vi - _2n * Qk, C);
+    Qk = mod(Qk * Qk, C);
+    if (dbin.charCodeAt(j) === 49 /* '1' */) {
+      const Utemp = div2(Ui + Vi);
+      const Vtemp = div2(Vi + Ui * D);
+      Ui = Utemp;
+      Vi = Vtemp;
+      Qk = mod(Qk * Qmod, C);
+    }
+  }
+  if (Ui === _0n || Vi === _0n) return true;
+  for (let r = 1; r < s; r++) {
+    Vi = mod(Vi * Vi - _2n * Qk, C);
+    if (Vi === _0n) return true;
+    Qk = mod(Qk * Qk, C);
+  }
+  return false;
 }
 
 // FIPS 186-5 Appendix B.3 / Appendix B.7 pick the minimal compliant
@@ -274,6 +294,8 @@ function checkSieve(n: bigint) {
  * Baillie–PSW primality test
  * @param n - Number to test for primality.
  * @returns `true` when the candidate passes Miller-Rabin base 2 and Lucas checks.
+ * @throws On wrong argument types. {@link TypeError}
+ * @throws On wrong argument ranges or values. {@link RangeError}
  * @throws If the candidate is invalid or an internal primality-test invariant fails. {@link Error}
  * @example
  * Baillie-PSW combines Miller-Rabin base 2 with Lucas.
@@ -299,6 +321,8 @@ export function bailliePSW(n: bigint): boolean {
  * @param iters - iteration count (how much random bases to test)
  * @param randFn - Random-byte generator used to choose Miller-Rabin bases.
  * @returns `true` when the candidate passes every selected primality check.
+ * @throws On wrong argument types. {@link TypeError}
+ * @throws On wrong argument ranges or values. {@link RangeError}
  * @throws If the candidate, iteration count, or random-byte generator is invalid. {@link Error}
  * @example
  * FIPS 186 prime checks add random Miller-Rabin rounds before Lucas.
@@ -309,8 +333,12 @@ export function bailliePSW(n: bigint): boolean {
  */
 export function isProbablePrime(n: bigint, iters: number, randFn: RandFn = randomBytes): boolean {
   validateMillerRabinIterations(iters);
+  if (typeof randFn !== 'function') throw new Error('randFn should be function');
   const sieveRes = checkSieve(n);
   if (sieveRes !== undefined) return sieveRes;
+  // Always run deterministic base-2 Miller-Rabin before random rounds + Strong Lucas,
+  // ensuring full Baillie-PSW coverage even for low iteration counts.
+  if (!millerRabinBaseTest(n, _2n)) return false;
   if (!millerRabin(n, iters, randFn)) return false;
   return lucas(n);
 }
@@ -320,6 +348,8 @@ export function isProbablePrime(n: bigint, iters: number, randFn: RandFn = rando
  * @param n - Candidate integer to test.
  * @param randFn - Random-byte generator used by the Miller-Rabin rounds.
  * @returns `true` when the candidate passes the RSA-oriented probable-prime checks.
+ * @throws On wrong argument types. {@link TypeError}
+ * @throws On wrong argument ranges or values. {@link RangeError}
  * @throws If the candidate or random-byte generator is invalid. {@link Error}
  * @example
  * RSA key generation uses the iteration counts from FIPS 186.
@@ -349,6 +379,8 @@ export function isProbablePrimeRSA(n: bigint, randFn: RandFn = randomBytes): boo
  * @param iters - iteration count (how much random bases to test)
  * @param randFn - function to generate random bytes
  * @returns `true` when both `p` and `(p - 1) / 2` pass the probable-prime checks.
+ * @throws On wrong argument types. {@link TypeError}
+ * @throws On wrong argument ranges or values. {@link RangeError}
  * @throws If the candidate, iteration count, or random-byte generator is invalid. {@link Error}
  * @example
  * Safe primes are needed by DH and ElGamal-style groups.

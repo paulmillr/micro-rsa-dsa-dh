@@ -72,15 +72,11 @@ type ValidatedDHGroup = { p: bigint; q: bigint; g: bigint };
 const DH_VALIDATION_CACHE_SIZE = 16;
 const validatedDHGroups: ValidatedDHGroup[] = [];
 
-// isProbablePrime() performs these random Miller-Rabin rounds and then a Lucas test.
-// Use the same FIPS-style assurance levels as the package's DSA/RSA validation:
-// large prime candidates need few expensive rounds, while short q values need more.
-const dhPrimeIterations = (bits: number): number => {
-  if (bits > 1536) return 4;
-  if (bits >= 1024) return 5;
-  if (bits === 224) return 24;
-  return 27;
-};
+// Untrusted custom DH groups may be adversarially constructed; FIPS prime-generation
+// counts (4-5 rounds) assume random candidates. Enforce worst-case Miller-Rabin bounds
+// (4^-56 = 2^-112 for 2048-bit groups; 4^-64 = 2^-128 for >=3072-bit groups) in addition
+// to deterministic base-2 Miller-Rabin and the Strong Lucas test inside isProbablePrime().
+const dhPrimeIterations = (pBits: number): number => (pBits >= 3072 ? 64 : 56);
 
 function validateCustomGroup(group: DHGroup): void {
   const { p, q, g } = group;
@@ -93,10 +89,8 @@ function validateCustomGroup(group: DHGroup): void {
     throw new Error('DH: weak or oversized custom group');
   if (g <= _1n || g >= p - _1n || (p - _1n) % q !== _0n)
     throw new Error('DH: invalid custom subgroup');
-  if (
-    !isProbablePrime(q, dhPrimeIterations(qBits)) ||
-    !isProbablePrime(p, dhPrimeIterations(pBits))
-  )
+  const iters = dhPrimeIterations(pBits);
+  if (!isProbablePrime(q, iters) || !isProbablePrime(p, iters))
     throw new Error('DH: non-prime custom group');
   if (pow(g, q, p) !== _1n) throw new Error('DH: invalid custom subgroup');
   validatedDHGroups.push({ p, q, g });
@@ -372,16 +366,34 @@ export function DH(
       selected = LegacyDHGroups[group as LegacyDHGroupName];
       isLegacy = true;
     }
-  } else {
-    selected = group;
-    isLegacy =
-      (group.p === LegacyDHGroups.modp1.p && group.g === LegacyDHGroups.modp1.g) ||
-      (group.p === LegacyDHGroups.modp2.p && group.g === LegacyDHGroups.modp2.g) ||
-      (group.p === LegacyDHGroups.modp5.p && group.g === LegacyDHGroups.modp5.g);
-    isModernBuiltIn = (Object.keys(DHGroups) as DHGroupName[]).some((name) => {
-      const known = DHGroups[name];
-      return group.p === known.p && group.g === known.g && group.q === known.q;
+  } else if (group !== null && typeof group === 'object') {
+    // Snapshot properties once so stateful getters cannot change values between validation and use.
+    const { p: pVal, g: gVal } = group;
+    const hasQ = 'q' in group && group.q !== undefined;
+    const qVal = hasQ ? (group as DHGroup).q : undefined;
+    const legacyName = (Object.keys(LegacyDHGroups) as LegacyDHGroupName[]).find((name) => {
+      const known = LegacyDHGroups[name];
+      return pVal === known.p && gVal === known.g;
     });
+    if (legacyName !== undefined) {
+      const known = LegacyDHGroups[legacyName];
+      if (hasQ && qVal !== known.q) throw new Error('DH: invalid legacy group subgroup order');
+      selected = known;
+      isLegacy = true;
+    } else {
+      const modernName = (Object.keys(DHGroups) as DHGroupName[]).find((name) => {
+        const known = DHGroups[name];
+        return pVal === known.p && gVal === known.g && qVal === known.q;
+      });
+      if (modernName !== undefined) {
+        selected = DHGroups[modernName];
+        isModernBuiltIn = true;
+      } else {
+        selected = hasQ
+          ? { p: pVal, q: qVal as bigint, g: gVal }
+          : ({ p: pVal, g: gVal } as UnsafeDHGroup);
+      }
+    }
   }
   if (!selected) throw new Error('DH: wrong group');
   if (isLegacy && allowUnsafeLegacy !== true)
@@ -392,16 +404,27 @@ export function DH(
       throw new Error('DH: custom group requires q or { unsafeAllowUnvalidatedGroup: true }');
     validateCustomGroup(selected as DHGroup);
   }
-  const unsafeMode = isLegacy || unsafeCustom;
   const { p, g } = selected;
   if (typeof p !== 'bigint' || typeof g !== 'bigint') throw new Error('DH: wrong group params');
-  const q = unsafeMode ? undefined : (selected as DHGroup).q;
+  // Only unvalidated custom groups lack a known prime subgroup order q.
+  // Built-in legacy MODP groups (modp1/modp2/modp5) are safe primes with known
+  // q = (p - 1) / 2, so retain subgroup validation and [2, q - 2] private keys.
+  const q = unsafeCustom ? undefined : (selected as DHGroup).q;
   if (q !== undefined && typeof q !== 'bigint') throw new Error('DH: wrong group params');
   const bytesLen = getFieldBytesLength(p);
   // Interval endpoints for key validation, hoisted out of the per-call helpers.
   const pm1 = p - _1n;
   const pm2 = p - _2n;
   const privateMax = q === undefined ? pm2 : q - _2n;
+  // Exponent blinding: when q is known, g^q == 1 and validated pub^q == 1 (mod p),
+  // so adding r * q (64-bit random r with MSB set) preserves the result while masking
+  // private exponent bit-length and Hamming weight from pow().
+  const blindBit = _1n << BigInt(63);
+  const blindExponent = (privNum: bigint): bigint => {
+    if (q === undefined) return privNum;
+    const r = bytesToNumber(randomBytes(8)) | blindBit;
+    return privNum + r * q;
+  };
   const validatedPublicKeys: bigint[] = [];
   const cachePublicKey = (publicKey: bigint): void => {
     if (q === undefined || validatedPublicKeys.includes(publicKey)) return;
@@ -411,7 +434,7 @@ export function DH(
   const privateKeyNum = (key: Uint8Array) => {
     const priv = bytesToNumber(ensureBytes('private key', key, bytesLen));
     // Validated groups use the subgroup interval [2, q-2]. Explicit unsafe
-    // compatibility retains the historical [2, p-2] interval.
+    // custom compatibility retains the historical [2, p-2] interval.
     if (priv < _2n || priv > privateMax) throw new Error('DH: invalid private key');
     return priv;
   };
@@ -436,7 +459,7 @@ export function DH(
     },
     getPublicKey(privateKey: Uint8Array): Uint8Array<ArrayBuffer> {
       const privNum = privateKeyNum(privateKey);
-      const n = pow(g, privNum, p); // g^privateKey mod p
+      const n = pow(g, blindExponent(privNum), p); // g^privateKey mod p
       cachePublicKey(n); // Locally generated public keys are in the validated g subgroup.
       // Public keys must stay fixed-width so they can round-trip into getSharedSecret()
       // even when the modular exponentiation result has leading zero bytes.
@@ -445,7 +468,9 @@ export function DH(
     getSharedSecret(privateA: Uint8Array, publicB: Uint8Array): Uint8Array<ArrayBuffer> {
       const privNum = privateKeyNum(privateA);
       const pubNum = publicKeyNum(publicB);
-      const n = pow(pubNum, privNum, p); // publicB^privateA mod p
+      const n = pow(pubNum, blindExponent(privNum), p); // publicB^privateA mod p
+      // NIST SP 800-56A Rev. 3 §5.7.1.1 / RFC 2631: reject trivial shared secrets (0 or 1).
+      if (n <= _1n) throw new Error('DH: invalid shared secret');
       return numberToBytesBE(n, bytesLen);
     },
   };

@@ -5,6 +5,12 @@
 - Massively simplify types. **Requires typescript 5.7+.** All input and return types
   have dropped temporary TArg / TRet wrappers, which ensured work on older typescript 5.6.
 - Upgrade noble-ciphers and noble-hashes to 2.5.0
+- Hardened DH, DSA, and primality testing:
+  - Upgraded `lucas()` to the Strong Lucas test (fixing small-prime edge cases `5` and `11`), made `jacobi()` iterative with modulus validation, and added deterministic base-2 Miller-Rabin to `isProbablePrime()`
+  - Increased Miller-Rabin round counts for validating untrusted imported DH/DSA domain parameters to worst-case adversarial bounds (`40`/`56`/`64` rounds)
+  - Retained subgroup validation and `[2, q - 2]` private keys on `LegacyDHGroups`, rejected trivial DH shared secrets (`<= 1n`), and added exponent blinding to `DH`
+  - Added exponent blinding, inverse blinding, fault-attack self-checks, and optional hedged RFC 6979 `extraEntropy` to `DSA().sign()`; enforced `hash.outputLen * 8 >= N` in `genDSAParams()`
+  - Hardened `DER` signature parsing and serialization against long-form length confusion (`>= 0x80`), non-positive values, oversized payloads, and invalid input types
 
 ## 0.4.0 (2026-08-29)
 

@@ -204,17 +204,23 @@ describe('primality', () => {
     deepStrictEqual(primality.millerRabinBaseTest(23n, 21n), true);
   });
 
-  should('lucas handles boundaries and even candidates', () => {
+  should('lucas handles boundaries, small primes, weak pseudoprimes, and even candidates', () => {
     deepStrictEqual(primality.lucas(-1n), false);
     deepStrictEqual(primality.lucas(0n), false);
     deepStrictEqual(primality.lucas(1n), false);
     deepStrictEqual(primality.lucas(2n), true);
     deepStrictEqual(primality.lucas(3n), true);
     deepStrictEqual(primality.lucas(4n), false);
+    deepStrictEqual(primality.lucas(5n), true);
     deepStrictEqual(primality.lucas(6n), false);
     deepStrictEqual(primality.lucas(7n), true);
     deepStrictEqual(primality.lucas(8n), false);
     deepStrictEqual(primality.lucas(9n), false);
+    deepStrictEqual(primality.lucas(11n), true);
+    deepStrictEqual(primality.lucas(13n), true);
+    // Weak-only Lucas pseudoprimes must be rejected by the Strong Lucas test.
+    for (const weak of [323n, 377n, 1159n, 1829n, 3827n])
+      deepStrictEqual(primality.lucas(weak), false);
     // @ts-expect-error runtime type validation
     throws(() => primality.lucas(2), TypeError);
   });
@@ -223,6 +229,12 @@ describe('primality', () => {
     deepStrictEqual(jacobi(0n, 1n), 1);
     deepStrictEqual(jacobi(2n, 5n), -1);
     deepStrictEqual(jacobi(5n, 3439601197n), -1);
+    deepStrictEqual(jacobi(-7n, 11n), 1);
+    throws(() => jacobi(2n, 0n), { name: 'RangeError' });
+    throws(() => jacobi(2n, 4n), { name: 'RangeError' });
+    throws(() => jacobi(2n, -5n), { name: 'RangeError' });
+    // @ts-expect-error runtime type validation
+    throws(() => jacobi(2, 5n), { name: 'TypeError' });
   });
   should('Primes', () => {
     const vectors = jsonGZ('./vectors/wycheproof/primality_test.json.gz');

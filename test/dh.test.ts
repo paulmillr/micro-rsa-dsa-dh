@@ -240,14 +240,36 @@ describe('DH regressions', () => {
     for (let x = 2n; x <= 29n; x++) {
       const privateKey = toBytes(x, 1);
       publicValues.add(toNumber(unsafe.getPublicKey(privateKey)));
-      sharedValues.add(toNumber(unsafe.getSharedSecret(privateKey, Uint8Array.of(5))));
+      if (x % 3n === 0n) {
+        // 5 has order 3 mod 31, so 5^x == 1 (mod 31) and must be rejected as a trivial shared secret.
+        throws(() => unsafe.getSharedSecret(privateKey, Uint8Array.of(5)), /invalid shared secret/);
+      } else {
+        sharedValues.add(toNumber(unsafe.getSharedSecret(privateKey, Uint8Array.of(5))));
+      }
     }
     deepStrictEqual(publicValues, new Set([25n, 1n, 5n]));
-    deepStrictEqual(sharedValues, new Set([25n, 1n, 5n]));
+    deepStrictEqual(sharedValues, new Set([25n, 5n]));
     throws(
       () => DH({ p: 31n, g: 5n }, { unsafeAllowUnvalidatedGroup: 'yes' } as never),
       /should be boolean/
     );
+  });
+
+  should('enforces subgroup validation and q-bounded keys on LegacyDHGroups', () => {
+    for (const name of ['modp1', 'modp2', 'modp5'] as const) {
+      const group = LegacyDHGroups[name];
+      const dh = DH(name, { allowUnsafeLegacy: true });
+      const len = group.p.toString(16).length / 2;
+      const validPriv = toBytes(2n, len);
+      // Legacy groups are safe primes with known q = (p - 1) / 2: reject x = q and non-subgroup pubkeys.
+      throws(() => dh.getPublicKey(toBytes(group.q, len)), /invalid private key/);
+      throws(() => dh.getSharedSecret(validPriv, toBytes(group.p - 2n, len)), /outside subgroup/);
+      throws(
+        () => DH({ p: group.p, g: group.g, q: group.q - 2n }, { allowUnsafeLegacy: true }),
+        /subgroup order/
+      );
+    }
+    throws(() => DH(null as never), /wrong group/);
   });
 });
 

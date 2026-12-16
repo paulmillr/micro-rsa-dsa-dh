@@ -1,6 +1,6 @@
 # Changelog for micro-rsa-dsa-dh
 
-## 0.5.0 (unreleased)
+## 0.4.1 (2026-12-16)
 
 - Massively simplify types. **Requires typescript 5.7+.** All input and return types
   have dropped temporary TArg / TRet wrappers, which ensured work on older typescript 5.6.
